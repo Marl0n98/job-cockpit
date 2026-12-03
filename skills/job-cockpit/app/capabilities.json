@@ -1,0 +1,14 @@
+{
+  "db": {},
+  "user": {},
+  "sample": {},
+  "dictation": {},
+  "downloads": {},
+  "desktop": {},
+  "mcp": {
+    "servers": [
+      { "server": "Indeed", "tools": ["search_jobs", "get_job_details"] },
+      { "server": "Gmail", "tools": ["search_threads"] }
+    ]
+  }
+}
