@@ -171,6 +171,7 @@ function mcpMsg(e,server){const c=e?.code;
  if(c==="selection_required")return `Du hast ${server} mehrfach verbunden. Wähl in Claude aus, welches die App nutzen soll.`;
  if(c==="not_in_manifest"||c==="approval_required")return `Du hast ${server} für diese App nicht freigegeben. Du kannst es im Menü „Berechtigungen“ der App erlauben.`;
  if(c==="blocked_by_policy")return `${server} ist in deiner Organisation gesperrt.`;
+ if(c==="timeout")return e.message;
  if(c==="server_unavailable")return `${server} antwortet gerade nicht. Versuch es in einer Minute noch mal.`;
  if(isRate(e))return `${server} hat gerade zu viele Anfragen bekommen. Starte die Suche in einer Minute noch mal, bereits gefundene Stellen bleiben.`;
  if(c==="tool_error")return `${server} meldet einen Fehler. Versuch es gleich noch mal.`;
@@ -189,7 +190,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));let ixWait=0;
 const isRate=e=>/rate.?limit|-32429|\b429\b/i.test(String(e?.message||""))||e?.code==="rate_limited";
 async function indeed(tool,input){if(!cap.mcp)throw{code:"capability_disabled"};
  for(let k=0;;k++){while(Date.now()<ixWait)await sleep(500);
-  try{return textOf(await cap.mcp.callTool("Indeed",tool,input,{cache:false}))}
+  try{let tm;const r=await Promise.race([cap.mcp.callTool("Indeed",tool,input,{cache:false}),new Promise((_,no)=>{tm=setTimeout(()=>no({code:"timeout",message:"Indeed antwortet nicht. Fragt die App oder Claude irgendwo nach Erlaubnis? Dann erlauben und noch einmal auf „Suchen“ klicken."}),60000)})]).finally(()=>clearTimeout(tm));return textOf(r)}
   catch(e){if(isRate(e)&&k<6){const sec=+((String(e.message||"").match(/in (\d+) sec/i)||[])[1]||30)+2;const until=Date.now()+sec*1000;if(until>ixWait){ixWait=until;msg.wait=`Indeed bremst kurz, die App wartet ${sec} Sekunden und macht dann weiter.`;render();setTimeout(()=>{if(Date.now()>=ixWait){msg.wait="";render()}},sec*1000+50)}continue}throw e}}}
 function parseList(txt){return String(txt).split(/\*\*Job Title:\*\*/).slice(1).map(b=>{const g=k=>((b.match(new RegExp("\\*\\*"+k+":\\*\\*\\s*([^\\n]*)"))||[])[1]||"").trim();return{title:b.split("\n")[0].trim(),jid:g("Job Id"),company:g("Company"),location:g("Location"),posted:g("Posted on"),type:g("Job Type"),pay:g("Compensation"),url:g("View Job URL")}}).filter(x=>x.title&&x.jid)}
 function parseDetail(txt){const s=String(txt);const u=(s.match(/\*\*View Job URL:\*\*\s*(\S+)/)||[])[1]||"";const i=s.indexOf("**Compensation:**");const rest=i>=0?s.slice(s.indexOf("\n",i)+1):s;return{url:u,desc:rest.trim().slice(0,14000)}}
@@ -261,7 +262,7 @@ const CC={de:/^(deutschland|germany|berlin|hamburg|münchen|munich|köln|cologne
 const ccOf=l=>{l=String(l).trim();const m=l.match(/\(([a-z]{2})\)\s*$/i);if(m)return m[1].toUpperCase();if(AT.test(l))return"AT";if(CH.test(l))return"CH";for(const k in CC)if(CC[k].test(l))return k.toUpperCase();return P.country||"DE"};
 const locName=l=>String(l).replace(/\s*\([a-z]{2}\)\s*$/i,"").trim();
 async function pool(items,n,fn){let i=0;await Promise.all(Array.from({length:Math.min(n,items.length)},async()=>{while(i<items.length){const k=i++;await fn(items[k],k)}}))}
-const FATAL=["server_not_connected","needs_reauth","not_in_manifest","approval_required","blocked_by_policy","capability_disabled","selection_required"];
+const FATAL=["timeout","server_not_connected","needs_reauth","not_in_manifest","approval_required","blocked_by_policy","capability_disabled","selection_required"];
 const normT=t=>String(t).toLowerCase().replace(/\s+/g," ").trim();
 async function expandTerms(base){P.exp=P.exp||{};const miss=base.filter(t=>!Array.isArray(P.exp[normT(t)]));
  if(miss.length&&cap.sample){try{const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),20000);const r=await Promise.race([cap.sample.json(`Du hilfst bei einer Jobsuche auf Indeed. Gib für jeden Suchbegriff die richtige Schreibweise (Tippfehler korrigiert) und bis zu 2 verwandte Suchbegriffe, so wie sie in Stellentiteln stehen: Synonyme, die deutsche oder englische Variante, oder der allgemeinere Kernbegriff (zum Beispiel "Analyst" zu "Investment Analyst"). Keine Begriffe aus anderen Berufsfeldern, jeder Begriff 1 bis 3 Wörter.
@@ -275,7 +276,7 @@ async function search(){
  const base=(P.searches||[]).filter(Boolean).slice(0,15),locs=(P.locations||DACH).filter(Boolean).slice(0,12);
  if(contactGap()){view="start";render();return}
  if(!base.length){flash("search","Trag mindestens einen Suchbegriff ein.");return}
- busy="search";msg.search="Suche ähnliche Begriffe …";render();const terms=await expandTerms(base);let found=0,added=0,done=0,errs=[],stop=false;const fresh=new Map(),MAX=150;
+ busy="search";msg.search="Suche ähnliche Begriffe …";render();const terms=await expandTerms(base);msg.search=`Suche auf Indeed: ${terms.length} Begriffe in ${locs.length} Orten …`;render();let found=0,added=0,done=0,errs=[],stop=false;const fresh=new Map(),MAX=150;
  const combos=terms.flatMap(t=>locs.map(l=>[t,l])),gone=new Set(P.gone||[]);
  await pool(combos,2,async([t,l])=>{if(stop)return;
   try{let raw;for(let k=0;;k++){try{raw=await indeed("search_jobs",{search:t,location:locName(l),country_code:ccOf(l)});break}catch(e){if(k<2&&!FATAL.includes(e?.code)){await new Promise(r=>setTimeout(r,800*(k+1)));continue}throw e}}const list=parseList(raw);found+=list.length;list.forEach(x=>{const id=keyOf(x.company,x.title);if(!J[id]&&!fresh.has(id)&&!gone.has(id))fresh.set(id,{...x,id,term:t})})}
@@ -488,7 +489,7 @@ const NAV=[["start","Übersicht"],["jobs","Stellen"],["pipe","Pipeline"],["cv","
 let installState=null;
 function side(){
  const n={jobs:jobs().length,mem:(P.mem||[]).length,fragen:qGroups().length+openHints().length};
- document.getElementById("side").innerHTML=`<div class="brand">Job-Cockpit</div>`+NAV.map(([k,l,sub])=>`<button class="nav${sub?" subnav":""}${view===k||(view==="detail"&&k==="jobs")?" on":""}" data-v="${k}"><svg viewBox="0 0 24 24">${IC[k]}</svg>${l}${n[k]!=null?`<span class="n">${n[k]}</span>`:""}</button>`).join("")+`<div class="sfoot">${cap.desk?.fs?"":installState==="available"?`<button class="btn" id="inst">Als App installieren</button>`:installState==="installed"?`<button class="btn" id="inst">App öffnen</button>`:""}<span>Version 19 · ${local?"Vorschau ohne Claude: nichts wird gespeichert außer in diesem Browser":"Deine Daten sieht nur du"}</span></div>`;
+ document.getElementById("side").innerHTML=`<div class="brand">Job-Cockpit</div>`+NAV.map(([k,l,sub])=>`<button class="nav${sub?" subnav":""}${view===k||(view==="detail"&&k==="jobs")?" on":""}" data-v="${k}"><svg viewBox="0 0 24 24">${IC[k]}</svg>${l}${n[k]!=null?`<span class="n">${n[k]}</span>`:""}</button>`).join("")+`<div class="sfoot">${cap.desk?.fs?"":installState==="available"?`<button class="btn" id="inst">Als App installieren</button>`:installState==="installed"?`<button class="btn" id="inst">App öffnen</button>`:""}<span>Version 20 · ${local?"Vorschau ohne Claude: nichts wird gespeichert außer in diesem Browser":"Deine Daten sieht nur du"}</span></div>`;
  document.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{view=b.dataset.v;job=null;msg.inbox="";render()});
  const ib=document.getElementById("inst");if(ib)ib.onclick=()=>{const i=cap.desk?.install;if(!i)return;(installState==="installed"&&i.open?i.open():i.request()).then(r=>{if(r==="installed")installState="installed";side()}).catch(()=>{})}}
 function card(j){const s=score(j),b=bucket(s),oq=openQs(j);
