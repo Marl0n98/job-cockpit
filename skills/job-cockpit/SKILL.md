@@ -11,7 +11,7 @@ Dieser Skill enthält keine Daten über eine bestimmte Person. Alles Persönlich
 
 ## Voraussetzungen
 
-1. In Claude unter Einstellungen → Connectors: **Indeed** verbinden (Pflicht, direkt: https://claude.ai/directory/78cb9092-b837-4439-845d-fdccd5723e7f). **Gmail** verbinden, wenn die App Antworten der Firmen zuordnen soll (optional).
+1. In der Claude-Desktop-App links auf „Plugins“, nach „indeed“ suchen und **Indeed** verbinden (Pflicht, direkt: https://claude.ai/directory/78cb9092-b837-4439-845d-fdccd5723e7f). **Gmail** verbinden, wenn die App Antworten der Firmen zuordnen soll (optional).
 2. Für Ordner auf dem Computer: die Claude-Desktop-App (Mac oder Windows). Im Browser geht alles außer den Ordnern; dort lädt man die PDFs herunter.
 
 ## 1. Die eigene App finden oder anlegen
@@ -88,7 +88,7 @@ Bau ihn im Chat mit der Person auf, bevor du suchst:
 |---|---|
 | Du kannst kein Artefakt mit Rechten veröffentlichen (kein Werkzeug dafür in diesem Chat) | Sag der Person: Diese Anleitung in **Claude Code** (Desktop-App, Tab „Code“) oder in einem Chat mit Artefakten nutzen. Bis dahin kannst du im Chat den Lebenslauf aufbauen und Fragen sammeln, damit nichts verloren geht. |
 | Die Suche hängt bei „Suche ähnliche Begriffe …“ (im Browser beobachtet) | Sag der Person: denselben Chat in der Claude-Desktop-App öffnen, dort die Karte „Job-Cockpit“ anklicken und unter „Stellen“ auf „Bei Indeed suchen“ klicken. |
-| Die App sagt „Indeed ist nicht verbunden“ | In Claude unter Einstellungen → Connectors Indeed verbinden und in der App neu suchen. |
+| Die App sagt „Indeed ist nicht verbunden“ | In der Claude-Desktop-App links auf „Plugins“, nach „indeed“ suchen und Indeed verbinden und in der App neu suchen. |
 | Die App fragt nach Erlaubnis | Immer „Erlauben“ wählen. Wurde etwas abgelehnt: über der App auf den Titel „Job-Cockpit“ klicken, dann „Berechtigungen“ wieder einschalten. |
 | Der Auftrag aus dem Chat passiert nicht | Die App muss offen sein. Erst Pflichtangaben (Name, Wohnort, Telefon, E-Mail) ergänzen, dann den Auftrag noch einmal mit neuem `ts` schreiben. |
 | Nutzungslimit erreicht | Später weitermachen. Die App merkt sich, welche Stellen schon bewertet sind. |
