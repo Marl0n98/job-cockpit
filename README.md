@@ -48,7 +48,7 @@ Mach mir die Unterlagen für die 20 besten Jobs.
 | Bereich | Was passiert |
 |---|---|
 | **Übersicht** | Alle Stellen nach Match sortiert, offene Fragen, nächste Schritte |
-| **Stellen** | Suche auf Indeed mit bis zu 15 Begriffen in bis zu 12 Ländern oder Städten |
+| **Stellen** | Suche auf Indeed mit bis zu 15 Begriffen in bis zu 12 Ländern oder Städten. Tippfehler werden korrigiert, ähnliche Begriffe automatisch mitgesucht. |
 | **Stellenseite** | Match in Prozent, was die Firma wirklich will und was dir fehlt, Keywords der Anzeige |
 | **Fragen an dich** | Fehlt etwas, fragt die App. Gleiche Fragen aus mehreren Stellen beantwortest du nur einmal, per Text oder Sprache. |
 | **Pipeline** | Tabelle und Board mit allen Bewerbungen. „Bewerben“ öffnet die Anzeige und den Ordner mit Lebenslauf und Anschreiben. |

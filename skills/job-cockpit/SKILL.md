@@ -36,11 +36,11 @@ Felder (alle optional außer `ts`):
 | Feld | Inhalt |
 |---|---|
 | `ts` | aktuelle Zeit in Millisekunden. Muss größer sein als beim letzten Auftrag, sonst wird er ignoriert. |
-| `cv` | Lebenslauf als Objekt: `name`, `kontakt` (Liste: Wohnort, Telefon, E-Mail, LinkedIn), `headline`, `stationen` (Liste mit `org, ort, rolle, abteilung, von, bis, bullets`), `ausbildung` (Liste mit `org, ort, abschluss, zeit, note, bullets`), `skills` (Liste mit `label, value`), `hinweise`, `suchbegriffe` |
+| `cv` | Lebenslauf als Objekt: `name`, `kontakt` (Liste: Wohnort, Telefon, E-Mail, LinkedIn), `headline`, `stationen` (Liste mit `org, ort, rolle, abteilung, von, bis, bullets`), `ausbildung` (Liste mit `org, ort, abschluss, zeit, note, bullets`), `projekte` (Liste mit `titel, org, zeit, bullets`), `zertifikate` (Liste mit `name, jahr`), `ehrenamt` (Liste mit `org, rolle, zeit, bullets`), `skills` (Liste mit `label, value`), `hinweise` (was fehlt oder unklar ist, als Frage an die Person), `suchbegriffe` |
 | `rawCv` | Lebenslauf als Klartext |
-| `searches` | bis zu 15 Suchbegriffe, so wie sie in Stellentiteln stehen |
+| `searches` | bis zu 15 Suchbegriffe, so wie sie in Stellentiteln stehen. Die App korrigiert Tippfehler und sucht pro Begriff bis zu 2 ähnliche Begriffe mit (zum Beispiel „Analyst“ zu „Investment Analyst“). |
 | `locations` | bis zu 12 Länder oder Städte, z. B. `["Deutschland","Österreich","Schweiz"]`. Außerhalb von Deutschland, Österreich und der Schweiz den Ländercode in Klammern anhängen, wenn der Ort nicht eindeutig ist: `"Porto (PT)"`. `"remote"` geht auch. |
-| `mem` | Antworten der Person auf Fragen: Liste mit `q`, `a` |
+| `mem` | Antworten der Person auf Fragen: Liste mit `q` (Frage), `a` (Antwort), optional `z` (die Anforderung oder das Keyword, um das es geht, z. B. `"Financial Modeling"`). Passende offene Fragen in der App werden damit abgehakt. |
 | `cmd` | `"search"` = Stellen suchen und bewerten, `"prepare"` = Unterlagen für die besten Stellen erstellen |
 | `n` | bei `prepare`: wie viele Stellen (1 bis 30) |
 
@@ -77,6 +77,19 @@ Bau ihn im Chat mit der Person auf, bevor du suchst:
 
 - Mit `open` und der URL der App.
 - Ist die App installiert und du arbeitest in Claude Code auf dem Mac, geht auch: `open -b "$(osascript -e 'id of app "Job-Cockpit"')"`.
+
+## 7. Wenn etwas klemmt
+
+| Problem | Was du tust |
+|---|---|
+| Du kannst kein Artefakt mit Rechten veröffentlichen (kein Werkzeug dafür in diesem Chat) | Sag der Person: Diese Anleitung in **Claude Code** (Desktop-App, Tab „Code“) oder in einem Chat mit Artefakten nutzen. Bis dahin kannst du im Chat den Lebenslauf aufbauen und Fragen sammeln, damit nichts verloren geht. |
+| Die App sagt „Indeed ist nicht verbunden“ | In Claude unter Einstellungen → Connectors Indeed verbinden und in der App neu suchen. |
+| Die App fragt nach Erlaubnis | Immer „Erlauben“ wählen. Wurde etwas abgelehnt: im Menü des Artefakts unter „Berechtigungen“ wieder einschalten. |
+| Der Auftrag aus dem Chat passiert nicht | Die App muss offen sein. Erst Pflichtangaben (Name, Wohnort, Telefon, E-Mail) ergänzen, dann den Auftrag noch einmal mit neuem `ts` schreiben. |
+| Nutzungslimit erreicht | Später weitermachen. Die App merkt sich, welche Stellen schon bewertet sind. |
+| Keine Ordner auf dem Computer | Die App im Browser kann keine Ordner anlegen: „Als App installieren“ klicken oder die PDFs über „Herunterladen“ speichern. |
+
+Klappt es trotzdem nicht: Lies der Person die Fehlermeldung der App vor und schlag den passenden Schritt oben vor. Nie selbst Code der App ändern.
 
 ## Grenzen
 

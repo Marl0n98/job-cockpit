@@ -121,6 +121,7 @@ select{width:100%;font:15px var(--f);min-height:36px;padding:0 10px;border:1px s
 .note{color:var(--mut);font-size:12px;margin-top:34px}
 @media(max-width:900px){.two{grid-template-columns:minmax(0,1fr)}.sticky{position:static}.srch{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 @media(max-width:720px){.app{grid-template-columns:minmax(0,1fr)}.side{position:sticky;height:auto;flex-direction:row;overflow-x:auto;padding:10px 12px;padding-top:calc(10px + env(safe-area-inset-top,0px));z-index:5;border-right:0;border-bottom:1px solid var(--line)}.brand,.sfoot,.nav .n{display:none}.nav{white-space:nowrap;width:auto}main{padding-top:22px}}
+.mobonly{display:none}@media(max-width:720px){.mobonly{display:flex}}
 @media(prefers-reduced-motion:reduce){.jc{transition:none}}
 </style>
 
@@ -159,7 +160,7 @@ const release=()=>{const w=waiters.shift();if(w)w();else active--};
 function write(key,op){latest[key]=op;pendW[key]=(pendW[key]||0)+1;chains[key]=(chains[key]||Promise.resolve()).then(async()=>{if(latest[key]!==op)return;await acquire();try{for(let a=0;;a++){try{await op();break}catch(e){if(a<5&&!["invalid_argument","quota_exceeded","revoked","not_granted"].includes(e?.code)){await new Promise(r=>setTimeout(r,500*2**a+Math.random()*500));continue}throw e}}if(saveErr){saveErr=false;msg.global="";render()}}catch(e){saveErr=true;flash("global",dbMsg(e))}finally{if(latest[key]===op)delete latest[key];if(!--pendW[key])delete pendW[key];release()}});return chains[key]}
 async function saveProfile(){if(local){saveLocal();render();return}const d=JSON.parse(JSON.stringify(P));return write("profile",()=>profRef.set(d))}
 async function saveJob(j){J[j.id]=j;if(local){saveLocal();render();return}const d=JSON.parse(JSON.stringify(j));render();return write(j.id,()=>jobsCol.doc(j.id).set(d))}
-async function delJob(id){delete J[id];if(local){saveLocal();render();return}return write(id,()=>jobsCol.doc(id).delete())}
+async function delJob(id){delete J[id];P.gone=[...(P.gone||[]),id].slice(-3000);saveProfile();if(local){saveLocal();render();return}return write(id,()=>jobsCol.doc(id).delete())}
 const dbMsg=e=>e?.code==="quota_exceeded"?"Der Speicher ist voll. Lösch ein paar alte Stellen.":e?.code==="invalid_argument"?"Eine Stelle ist zu groß zum Speichern.":"Speichern hat gerade nicht geklappt. Versuch es gleich noch mal.";
 function flash(k,t){msg[k]=t;render()}
 
@@ -201,7 +202,21 @@ const bucket=s=>s==null?["Noch nicht bewertet","","var(--mut)"]:s>=70?["Starker 
 const statusOf=j=>j.status||"Gefunden";
 const applied=j=>STAGES.indexOf(statusOf(j))>=2||CLOSED.includes(statusOf(j));
 const openQs=j=>(j.an?.fragen||[]).filter((q,i)=>!(j.answered||{})[i]).length;
-const stale=j=>j.an&&(j.an.v||0)<(P.v||1);
+const stale=j=>j.an&&(j.stale||(j.an.v||0)<(P.v||1));
+const qT=q=>typeof q==="string"?q:String(q?.q||"");
+const qArt=q=>typeof q==="string"?"muss":String(q?.art||"muss");
+const qZiel=q=>typeof q==="string"?"":String(q?.ziel||"");
+const qH=q=>typeof q==="string"?"":String(q?.hinweis||"");
+const qKey=q=>normQ(qZiel(q)||qT(q));
+const qWert=(j,q)=>{const a=j.an||{},z=normQ(qZiel(q)),art=qArt(q),find=L=>(L||[]).find(x=>z&&normQ(x.t)===z);if(!z)return 0;
+ if(art==="keyword")return W.w/((a.keywords||[]).length||1);
+ if(art==="kann"){const L=a.kann||[];return W.k/(L.length||1)*(1-(Number(find(L)?.s)||0))}
+ if(art!=="muss")return 0;const L=a.muss||[];return W.m/(L.length||1)*(1-(Number(find(L)?.s)||0))};
+const ahead=(v,cur)=>v&&v!==cur&&(CLOSED.includes(v)||STAGES.indexOf(v)>STAGES.indexOf(cur));
+const TYP={eingang:"Eingangsbestätigung",einladung:"Einladung",absage:"Absage",angebot:"Angebot",eigene:"Von dir gesendet",sonstiges:"Sonstiges"};
+const oldDocs=j=>j.cv&&!applied(j)&&realJob(j)&&(P.mem||[]).length>(j.cvMem??0);
+let memEdit=null,cvEdit=false,cmdRunning=false;
+const homeOf=c=>(c?.kontakt||[]).filter(Boolean).find(x=>!/@|https?:|linkedin|^\+?[\d\s()\/-]{6,}$/i.test(x)&&/[a-zäöü]{2}/i.test(x))||"";
 const realJob=j=>!j.an||j.an.art==="job";
 const jobs=()=>Object.values(J);
 const sorted=()=>jobs().sort((a,b)=>(realJob(b)-realJob(a))||((b.ea===true)-(a.ea===true))||((score(b)??-1)-(score(a)??-1)));
@@ -210,29 +225,35 @@ const stPill=s=>CLOSED.includes(s)?"p-r":s==="Gefunden"?"":s==="Unterlagen berei
 // ---------- facts for Claude ----------
 function facts(){const c=P.cv||{};const L=[];
  if(c.headline)L.push("Profil: "+c.headline);
- (c.stationen||[]).forEach(s=>L.push(`Station: ${s.rolle||""} bei ${s.org||""} (${s.von||""} bis ${s.bis||""}). ${(s.bullets||[]).join(" | ")}`));
- (c.ausbildung||[]).forEach(s=>L.push(`Ausbildung: ${s.abschluss||""}, ${s.org||""} (${s.zeit||""}) ${s.note||""}`));
+ if(homeOf(c))L.push("Wohnort: "+homeOf(c));
+ (c.stationen||[]).forEach(s=>L.push(`Station: ${s.rolle||""}${s.abteilung?", "+s.abteilung:""} bei ${s.org||""}${s.ort?", "+s.ort:""} (${s.von||""} bis ${s.bis||""}). ${(s.bullets||[]).join(" | ")}${(P.mem||[]).filter(m=>m.s&&m.s===s.org).map(m=>` | Ergänzung der Person zu dieser Station: ${m.a}`).join("")}`));
+ (c.ausbildung||[]).forEach(s=>L.push(`Ausbildung: ${s.abschluss||""}, ${s.org||""}${s.ort?", "+s.ort:""} (${s.zeit||""}) ${s.note||""} ${(s.bullets||[]).filter(Boolean).join(" | ")}`));
+ (c.projekte||[]).forEach(s=>L.push(`Projekt: ${s.titel||""}${s.org?" ("+s.org+")":""} ${s.zeit||""}. ${(s.bullets||[]).join(" | ")}`));
+ (c.zertifikate||[]).forEach(s=>L.push(`Zertifikat: ${s.name||""} ${s.jahr||""}`));
+ (c.ehrenamt||[]).forEach(s=>L.push(`Ehrenamt: ${s.rolle||""} bei ${s.org||""} (${s.zeit||""}). ${(s.bullets||[]).join(" | ")}`));
  (c.skills||[]).forEach(s=>L.push(`${s.label||""} ${s.value||""}`));
- (P.mem||[]).forEach(m=>L.push(`Ergänzung der Person: Frage „${m.q}“ Antwort: ${m.a}`));
+ (P.mem||[]).filter(m=>!m.s||!(c.stationen||[]).some(s=>s.org===m.s)).forEach(m=>L.push(`Ergänzung der Person${m.z?` zu „${m.z}“`:""}: Frage „${m.q}“ Antwort: ${m.a}${m.duenn?" (mehr weiß die Person dazu nicht)":""}`));
  return L.join("\n").slice(0,60000)}
 
 // ---------- actions ----------
 async function readPdf(file){
  if(!window.pdfjsLib){await new Promise((ok,no)=>{const a=document.createElement("script");a.src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";a.onload=()=>{const b=document.createElement("script");b.src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";b.onload=ok;b.onerror=no;document.head.appendChild(b)};a.onerror=no;document.head.appendChild(a)})}
  const pdf=await window.pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise;let out="";
- for(let i=1;i<=Math.min(pdf.numPages,6);i++){const pg=await pdf.getPage(i);const tc=await pg.getTextContent();out+=tc.items.map(x=>x.str+(x.hasEOL?"\n":" ")).join("")+"\n"}
+ for(let i=1;i<=Math.min(pdf.numPages,15);i++){const pg=await pdf.getPage(i);const tc=await pg.getTextContent();out+=tc.items.map(x=>x.str+(x.hasEOL?"\n":" ")).join("")+"\n"}
  return out.trim()}
 async function importCv(text){
  if(!text||text.length<80){flash("cv","Bitte mehr Text einfügen oder ein PDF hochladen.");return}
  busy="cv";msg.cv="";render();
  try{const r=await cap.sample.json(`Lies diesen Lebenslauf und übertrag ihn vollständig in JSON. Erfinde nichts, übernimm Zahlen exakt. Prüf ihn außerdem auf Fehler und Lücken (abgebrochene Sätze, fehlende Daten, Widersprüche, Tippfehler, falsche englische Verbformen) und schlag 6 bis 8 kurze Suchbegriffe (je 1 bis 3 Wörter, deutsch oder englisch, wie sie in Stellentiteln stehen, von Praktikum bis Senior, über alle Branchen, in denen die Person Erfahrung hat) vor, nach denen die Person bei Indeed suchen sollte.
 Antworte nur mit JSON in genau dieser Form:
-{"name":"","kontakt":["Stadt, Land","Telefon","E-Mail","LinkedIn"],"headline":"ein Satz, wer die Person beruflich ist, auf Deutsch","stationen":[{"org":"","ort":"","rolle":"","abteilung":"","von":"","bis":"","bullets":[""]}],"ausbildung":[{"org":"","ort":"","abschluss":"","zeit":"","note":"","bullets":[""]}],"skills":[{"label":"Sprachen:","value":""}],"hinweise":["kurzer Hinweis auf Deutsch"],"suchbegriffe":[""]}
+{"name":"","kontakt":["Stadt, Land","Telefon","E-Mail","LinkedIn"],"headline":"ein Satz, wer die Person beruflich ist, auf Deutsch","stationen":[{"org":"","ort":"","rolle":"","abteilung":"","von":"","bis":"","bullets":[""]}],"ausbildung":[{"org":"","ort":"","abschluss":"","zeit":"","note":"","bullets":[""]}],"projekte":[{"titel":"","org":"","zeit":"","bullets":[""]}],"zertifikate":[{"name":"","jahr":""}],"ehrenamt":[{"org":"","rolle":"","zeit":"","bullets":[""]}],"skills":[{"label":"Sprachen:","value":""}],"hinweise":["kurzer Hinweis auf Deutsch, was fehlt oder unklar ist, als Frage an die Person formuliert"],"suchbegriffe":[""]}
+Listen ohne Inhalt bleiben leer.
 
 LEBENSLAUF:
 ${text.slice(0,40000)}`,{modelTier:"default",cache:false});
   if(!r||!Array.isArray(r.stationen))throw{code:"invalid_json"};
-  P.cv=r;P.rawCv=text.slice(0,40000);if(!(P.searches||[]).length)P.searches=(r.suchbegriffe||[]).slice(0,8);P.v=(P.v||1)+1;await saveProfile();msg.cv="Lebenslauf eingelesen.";
+  const oc=P.cv;if(oc){const k=(r.kontakt||[]).filter(Boolean),ok=(oc.kontakt||[]).filter(Boolean);if(!k.some(x=>/@/.test(x))){const m=ok.find(x=>/@/.test(x));if(m)k.push(m)}if(!k.some(x=>/\+?\d[\d\s()\/-]{6,}/.test(x)&&!/@/.test(x))){const t=ok.find(x=>/\+?\d[\d\s()\/-]{6,}/.test(x)&&!/@/.test(x));if(t)k.push(t)}if(!homeOf({kontakt:k})&&homeOf(oc))k.unshift(homeOf(oc));r.kontakt=k;if(!String(r.name||"").trim())r.name=oc.name}
+  P.cv=r;P.rawCv=text.slice(0,40000);P.hdone=[];if(!(P.searches||[]).length)P.searches=(r.suchbegriffe||[]).slice(0,8);P.v=(P.v||1)+1;await saveProfile();msg.cv="Lebenslauf eingelesen.";
  }catch(e){msg.cv=sampleMsg(e)}busy="";render()}
 const AT=/^(wien|vienna|graz|linz|salzburg|innsbruck|klagenfurt|österreich|austria)$/i,CH=/^(zürich|zurich|basel|bern|genf|geneva|lausanne|zug|luzern|st\.? gallen|winterthur|schweiz|switzerland)$/i;
 const DACH=["Deutschland","Österreich","Schweiz"];
@@ -241,20 +262,32 @@ const ccOf=l=>{l=String(l).trim();const m=l.match(/\(([a-z]{2})\)\s*$/i);if(m)re
 const locName=l=>String(l).replace(/\s*\([a-z]{2}\)\s*$/i,"").trim();
 async function pool(items,n,fn){let i=0;await Promise.all(Array.from({length:Math.min(n,items.length)},async()=>{while(i<items.length){const k=i++;await fn(items[k],k)}}))}
 const FATAL=["server_not_connected","needs_reauth","not_in_manifest","approval_required","blocked_by_policy","capability_disabled","selection_required"];
+const normT=t=>String(t).toLowerCase().replace(/\s+/g," ").trim();
+async function expandTerms(base){P.exp=P.exp||{};const miss=base.filter(t=>!Array.isArray(P.exp[normT(t)]));
+ if(miss.length&&cap.sample){try{const r=await cap.sample.json(`Du hilfst bei einer Jobsuche auf Indeed. Gib für jeden Suchbegriff die richtige Schreibweise (Tippfehler korrigiert) und bis zu 2 verwandte Suchbegriffe, so wie sie in Stellentiteln stehen: Synonyme, die deutsche oder englische Variante, oder der allgemeinere Kernbegriff (zum Beispiel "Analyst" zu "Investment Analyst"). Keine Begriffe aus anderen Berufsfeldern, jeder Begriff 1 bis 3 Wörter.
+Antworte nur mit JSON in dieser Form: {"Suchbegriff wie eingegeben":["richtige Schreibweise","Variante 1","Variante 2"]}
+SUCHBEGRIFFE:
+${miss.map(t=>"- "+t).join("\n")}`,{modelTier:"quick",cache:false});
+  const R={};Object.keys(r||{}).forEach(k=>R[normT(k)]=r[k]);miss.forEach(t=>{const v=R[normT(t)];P.exp[normT(t)]=(Array.isArray(v)?v:[]).map(x=>String(x).trim()).filter(x=>x&&x.length<=40).slice(0,3)});saveProfile()}catch(e){}}
+ const out=[],seen=new Set(),add=t=>{const k=normT(t);if(k&&!seen.has(k)){seen.add(k);out.push(t)}};
+ base.forEach(add);base.forEach(t=>(P.exp[normT(t)]||[]).forEach(add));return out.slice(0,30)}
 async function search(){
- const terms=(P.searches||[]).filter(Boolean).slice(0,15),locs=(P.locations||DACH).filter(Boolean).slice(0,12);
+ const base=(P.searches||[]).filter(Boolean).slice(0,15),locs=(P.locations||DACH).filter(Boolean).slice(0,12);
  if(contactGap()){view="start";render();return}
- if(!terms.length){flash("search","Trag mindestens einen Suchbegriff ein.");return}
- busy="search";msg.search="";render();let found=0,added=0,done=0,errs=[],stop=false;const fresh=new Map(),MAX=150;
- const combos=terms.flatMap(t=>locs.map(l=>[t,l]));
+ if(!base.length){flash("search","Trag mindestens einen Suchbegriff ein.");return}
+ busy="search";msg.search="Suche ähnliche Begriffe …";render();const terms=await expandTerms(base);let found=0,added=0,done=0,errs=[],stop=false;const fresh=new Map(),MAX=150;
+ const combos=terms.flatMap(t=>locs.map(l=>[t,l])),gone=new Set(P.gone||[]);
  await pool(combos,2,async([t,l])=>{if(stop)return;
-  try{let raw;for(let k=0;;k++){try{raw=await indeed("search_jobs",{search:t,location:locName(l),country_code:ccOf(l)});break}catch(e){if(k<2&&!FATAL.includes(e?.code)){await new Promise(r=>setTimeout(r,800*(k+1)));continue}throw e}}const list=parseList(raw);found+=list.length;list.forEach(x=>{const id=keyOf(x.company,x.title);if(!J[id]&&!fresh.has(id))fresh.set(id,{...x,id,term:t})})}
+  try{let raw;for(let k=0;;k++){try{raw=await indeed("search_jobs",{search:t,location:locName(l),country_code:ccOf(l)});break}catch(e){if(k<2&&!FATAL.includes(e?.code)){await new Promise(r=>setTimeout(r,800*(k+1)));continue}throw e}}const list=parseList(raw);found+=list.length;list.forEach(x=>{const id=keyOf(x.company,x.title);if(!J[id]&&!fresh.has(id)&&!gone.has(id))fresh.set(id,{...x,id,term:t})})}
   catch(e){errs.push(mcpMsg(e,"Indeed"));if(FATAL.includes(e?.code))stop=true}
   done++;msg.search=`Suche ${done} von ${combos.length}: „${t}“ in ${l} · ${fresh.size} neue Stellen`;render()});
  const todo=[...fresh.values()].slice(0,MAX);
  await pool(todo,2,async x=>{if(stop)return;let d={url:x.url,desc:""};try{d=parseDetail(await indeed("get_job_details",{job_id:x.jid}))}catch(e){}
-  await saveJob({id:x.id,title:x.title,company:x.company,location:x.location,posted:x.posted,type:x.type,pay:x.pay,url:d.url||x.url,desc:d.desc,source:"Indeed",term:x.term,status:"Gefunden",ea:null,found:today(),log:[{s:"Gefunden auf Indeed",d:today()}],answered:{}});added++;msg.search=`Lade Anzeigen: ${added} von ${todo.length}`;if(!local)render()});
+  await saveJob({id:x.id,jid:x.jid,title:x.title,company:x.company,location:x.location,posted:x.posted,type:x.type,pay:x.pay,url:d.url||x.url,desc:d.desc,source:"Indeed",term:x.term,status:"Gefunden",ea:null,found:today(),log:[{s:"Gefunden auf Indeed",d:today()}],answered:{}});added++;msg.search=`Lade Anzeigen: ${added} von ${todo.length}`;if(!local)render()});
  busy="";msg.search=errs.length&&!added?errs[0]:`${found} Treffer in ${combos.length} Suchen, ${added} neue Stellen gespeichert.${fresh.size>MAX?` ${fresh.size-MAX} weitere beim nächsten Durchlauf.`:""}${errs.length?" "+errs[0]:""}`;render()}
+async function refetch(){const L=jobs().filter(j=>!j.desc&&j.jid);if(!L.length)return;busy="refetch";let n=0,ok=0;msg.many=`Lade Anzeigen 0 von ${L.length} …`;render();
+ await pool(L,2,async j=>{try{const d=parseDetail(await indeed("get_job_details",{job_id:j.jid}));if(d.desc){await saveJob({...J[j.id],desc:d.desc,url:d.url||j.url});ok++}}catch(e){}n++;msg.many=`Lade Anzeigen ${n} von ${L.length} …`;render()});
+ busy="";msg.many="";msg.global=ok?"":"Die Anzeigen ließen sich gerade nicht laden. Versuch es später noch mal.";render()}
 async function analyze(j,quiet){
  if(!P.cv){flash("an_"+j.id,"Lies zuerst deinen Lebenslauf ein.");return false}
  if(!j.desc){flash("an_"+j.id,"Zu dieser Stelle fehlt die Beschreibung.");return false}
@@ -262,8 +295,9 @@ async function analyze(j,quiet){
  try{const r=await cap.sample.json(`Du bewertest, wie gut eine Person zu einer Stellenanzeige passt. Nutze NUR die Fakten der Person unten, erfinde nichts. Schreib alles auf Deutsch, Keywords exakt in der Schreibweise der Anzeige.
 Status je Anforderung: 1 = klar belegt, 0.5 = teilweise oder nur indirekt belegt, 0 = kein Beleg.
 Antworte nur mit JSON in genau dieser Form:
-{"art":"job oder weiterbildung oder sonstiges","kurz":"ein Satz, worum es in der Rolle geht","muss":[{"t":"Anforderung auf Deutsch","s":1,"b":"kurzer Beleg aus den Fakten oder Kein Beleg"}],"kann":[{"t":"","s":0,"b":""}],"keywords":[{"k":"","found":true}],"fragen":["konkrete Frage in Du-Form, die einen fehlenden oder halben Muss-Punkt klärt"],"ausschluss":["harte Hürde wie Startdatum, Sprachniveau, Ort, die nicht belegt ist"],"extra":"was die Firma zusätzlich zur Bewerbung verlangt, sonst leer","anschreiben":"ja, nein oder unklar"}
-Regeln: muss 4 bis 10 Punkte, kann 0 bis 6, keywords 6 bis 12, fragen 2 bis 4. Soft Skills nur, wenn die Anzeige sie als Anforderung nennt.
+{"art":"job oder weiterbildung oder sonstiges","kurz":"ein Satz, worum es in der Rolle geht","muss":[{"t":"Anforderung auf Deutsch","s":1,"b":"kurzer Beleg aus den Fakten oder Kein Beleg"}],"kann":[{"t":"","s":0,"b":""}],"keywords":[{"k":"","found":true}],"fragen":[{"q":"konkrete Frage in Du-Form","art":"muss, kann, keyword oder huerde","ziel":"genauer Text der Anforderung aus muss oder kann, des Keywords oder der Hürde","hinweis":"ein Satz, was in der Antwort stehen soll, etwa Firma, Zeitraum, Tool, Umfang oder Ergebnis als Zahl"}],"ausschluss":["harte Hürde wie Startdatum, Sprachniveau, Ort, die nicht belegt ist"],"extra":"was die Firma zusätzlich zur Bewerbung verlangt, sonst leer","anschreiben":"ja, nein oder unklar"}
+Regeln: muss 4 bis 10 Punkte, kann 0 bis 6, keywords 6 bis 12. Soft Skills nur, wenn die Anzeige sie als Anforderung nennt.
+fragen 0 bis 8, die wichtigsten zuerst: eine Frage zu jedem Muss- oder Kann-Punkt mit s unter 1, zu jedem Keyword mit found false und zu jeder Hürde aus ausschluss. Eng Verwandtes in eine Frage. Frag nie etwas, das die Fakten schon belegen oder das unter „Ergänzung der Person“ schon beantwortet ist, auch nicht anders formuliert. Ist alles belegt, gib eine leere Liste.
 
 FAKTEN DER PERSON:
 ${facts()}
@@ -271,12 +305,19 @@ ${facts()}
 STELLENANZEIGE (${j.title} bei ${j.company}):
 ${j.desc}`,{modelTier:"default",cache:false});
   if(!r||!Array.isArray(r.muss))throw{code:"invalid_json"};
-  const old=j.an?.fragen||[];j.an={...r,v:P.v||1,d:today()};
-  const ans={};(r.fragen||[]).forEach((q,i)=>{const k=old.indexOf(q);if(k>=0&&(j.answered||{})[k])ans[i]=1});j.answered=ans;
+  const old=j.an?.fragen||[],done=new Set();old.forEach((q,i)=>{if((j.answered||{})[i]){done.add(normQ(qT(q)));if(qZiel(q))done.add(normQ(qZiel(q)))}});(P.mem||[]).forEach(m=>{done.add(normQ(m.q));if(m.z)done.add(normQ(m.z))});
+  r.fragen=(Array.isArray(r.fragen)?r.fragen:[]).filter(q=>qT(q)).slice(0,8);j=J[j.id]||j;j.an={...r,v:P.v||1,d:today()};delete j.stale;
+  const ans={};r.fragen.forEach((q,i)=>{if(done.has(normQ(qT(q)))||(qZiel(q)&&done.has(normQ(qZiel(q)))))ans[i]=1});j.answered=ans;
   await saveJob(j);if(!quiet)busy="";render();return true
- }catch(e){if(!quiet)busy="";msg["an_"+j.id]=sampleMsg(e);if(quiet)msg.manyErr={c:e?.code,t:sampleMsg(e)};render();return false}}
-async function analyzeMany(list){busy="many";msg.manyErr=null;let n=0,stop=false;msg.many=`Bewerte 0 von ${list.length} …`;render();await pool(list,3,async j=>{if(stop)return;const ok=await analyze(j,true);if(!ok&&["not_granted","sampling_disabled","rate_limited","capability_disabled"].includes(msg.manyErr?.c))stop=true;n++;msg.many=`Bewerte ${n} von ${list.length} · zuletzt: ${j.title}`;render()});busy="";msg.many="";if(msg.manyErr)msg.global=msg.manyErr.t;render()}
-async function answer(j,i,t){delete drafts[j.id+"|"+i];saveDrafts();P.mem=[...(P.mem||[]),{q:j.an.fragen[i],a:t,c:j.company,d:today()}];P.v=(P.v||1)+1;j.answered={...(j.answered||{}),[i]:1};await saveProfile();await saveJob(j)}
+ }catch(e){if(!quiet)busy="";msg["an_"+j.id]=sampleMsg(e);if(quiet)msg.manyErr={c:e?.code,r:e?.reason,t:sampleMsg(e)};render();return false}}
+async function analyzeMany(list){busy="many";msg.manyErr=null;let n=0,stop=false;msg.many=`Bewerte 0 von ${list.length} …`;render();await pool(list,3,async j=>{if(stop)return;let ok=await analyze(j,true);if(!ok&&msg.manyErr?.c==="rate_limited"&&msg.manyErr.r!=="usage_limit"){msg.many="Claude braucht eine kurze Pause …";render();await new Promise(r=>setTimeout(r,15000));msg.manyErr=null;ok=await analyze(J[j.id]||j,true)}if(!ok&&["not_granted","sampling_disabled","rate_limited","capability_disabled"].includes(msg.manyErr?.c))stop=true;n++;msg.many=`Bewerte ${n} von ${list.length} · zuletzt: ${j.title}`;render()});busy="";msg.many="";if(msg.manyErr)msg.global=msg.manyErr.t;render()}
+async function answer(j,i,t,duenn){delete drafts[j.id+"|"+i];saveDrafts();const q=j.an.fragen[i];P.mem=[...(P.mem||[]),{q:qT(q),a:t,c:j.company,z:qZiel(q),d:today(),...(duenn?{duenn:1}:{})}];j={...j,answered:{...(j.answered||{}),[i]:1},stale:1};await saveProfile();await saveJob(j);for(const x of tickByMem([P.mem[P.mem.length-1]]))if(x.id!==j.id)await saveJob(x)}
+const thin=t=>{const w=t.split(/\s+/).filter(Boolean).length,lo=t.toLowerCase(),orgs=[...(P.cv?.stationen||[]),...(P.cv?.ausbildung||[])].map(s=>String(s.org||"").toLowerCase()).filter(o=>o.length>2);return w<8&&!/\d/.test(t)&&!/^(nein|no|kein|keine|nie|noch nie)\b/i.test(t)&&!orgs.some(o=>lo.includes(o))};
+let thinWarn={};
+function guard(dk,t){if(!t)return null;if(thin(t)&&thinWarn[dk]!==t){thinWarn[dk]=t;render();return null}const d=thin(t);delete thinWarn[dk];return {d}}
+function untick(m){const k=new Set([normQ(m.q),m.z?normQ(m.z):""].filter(Boolean)),still=new Set();(P.mem||[]).forEach(x=>{still.add(normQ(x.q));if(x.z)still.add(normQ(x.z))});
+ jobs().forEach(j=>{let ch=false;const a={...(j.answered||{})};(j.an?.fragen||[]).forEach((q,i)=>{const ks=[normQ(qT(q)),qZiel(q)?normQ(qZiel(q)):""].filter(Boolean);if(a[i]&&ks.some(x=>k.has(x))&&!ks.some(x=>still.has(x))){delete a[i];ch=true}});if(ch)saveJob({...j,answered:a})})}
+function tickByMem(list){const done=new Set();list.forEach(m=>{done.add(normQ(m.q));if(m.z)done.add(normQ(m.z))});const out=[];jobs().forEach(j=>{let ch=false;const a={...(j.answered||{})};(j.an?.fragen||[]).forEach((q,i)=>{if(!a[i]&&(done.has(normQ(qT(q)))||(qZiel(q)&&done.has(normQ(qZiel(q)))))){a[i]=1;ch=true}});if(ch)out.push({...j,answered:a,stale:1})});return out}
 const CVRULES=`STIL (aus dem Lebenslauf-Generator):
 - Nackte Fakten statt Selbstbeschreibung. Bullet-Formel: Verb + Was/Umfang + Ergebnis mit Zahl + optional Einordnung (Vergleich wie "4 von 5", Prozessbogen wie "vom Erstkontakt bis zum Abschluss", Konsequenz "wodurch …", Aktualität "zuletzt …"). Pro Station mindestens ein Bullet mit Einordnung.
 - Mehr als die Hälfte der Bullets mit Zahl, jede Station mindestens eine. Nie eine Zahl erfinden oder aufrunden; ungefähre Zahlen als "ca." bzw. "~". Zahlen immer als Ziffern.
@@ -291,7 +332,8 @@ ATS:
 - Sprache des Lebenslaufs = Sprache der Anzeige.
 - Muss-Keywords exakt in der Schreibweise der Anzeige, je 1 bis 3 Mal, im Profil die 2 bis 3 wichtigsten, in Bullets im Zusammenhang mit einer Leistung. Nur einbauen, was die Fakten belegen.
 - Abkürzungen einmal ausschreiben ("Investment Committee (IC)"). Deutsche Komposita: Muss-Begriff mindestens einmal freistehend.
-- Unten Tools, Software, Sprachen mit Niveau.`;
+- Unten Tools, Software, Sprachen mit Niveau. Zertifikate, Projekte und Ehrenamt, wenn vorhanden und passend, ebenfalls unter skills (label z. B. "Zertifikate:", "Projekte:").
+- Ort jeder Station und Ausbildung aus den Fakten übernehmen, nie raten.`;
 async function makeCv(j,quiet){
  if(!quiet){busy="cv_"+j.id;msg["cv_"+j.id]="";render()}
  const near=(P.mem||[]).filter(m=>String(m.c||"").includes(j.company));
@@ -303,13 +345,14 @@ Antworte nur mit JSON:
 FAKTEN:
 ${facts()}
 ${near.length?`\nANTWORTEN DER PERSON SPEZIELL ZU DIESER STELLE:\n${near.map(m=>`- ${m.q}: ${m.a}`).join("\n")}`:""}
+${P.rawCv?`\nORIGINALTEXT DES LEBENSLAUFS (nur zum Nachschlagen, die Fakten oben haben Vorrang):\n${String(P.rawCv).slice(0,6000)}`:""}
 
 STELLE: ${j.title} bei ${j.company}
 MUSS-ANFORDERUNGEN: ${(j.an?.muss||[]).map(x=>x.t).join("; ")}
 KEYWORDS: ${(j.an?.keywords||[]).map(k=>k.k).join(", ")}
 ANZEIGE:
 ${(j.desc||"").slice(0,8000)}`,{modelTier:"default",cache:false});
-  if(!r||!r.profil)throw{code:"invalid_json"};j.cv={...r,d:today()};if(statusOf(j)==="Gefunden"){j.status="Unterlagen bereit";j.log=[...(j.log||[]),{s:"Unterlagen bereit",d:today()}]}await saveJob(j);if(!quiet){busy="";render()}return true
+  if(!r||!r.profil)throw{code:"invalid_json"};j=J[j.id]||j;j.cv={...r,d:today()};j.cvMem=(P.mem||[]).length;if(statusOf(j)==="Gefunden"){j.status="Unterlagen bereit";j.log=[...(j.log||[]),{s:"Unterlagen bereit",d:today()}]}await saveJob(j);if(!quiet){busy="";render()}return true
  }catch(e){msg["cv_"+j.id]=sampleMsg(e);if(!quiet){busy="";render()}return false}}
 const LETTERRULES=`STIL (klar, direkt, menschlich, nicht nach KI):
 - Kurze und mittellange Sätze, aktiv, konkret. Jede Aussage mit einem Beleg aus den Fakten (Zahl, Ergebnis, Name des Projekts).
@@ -334,6 +377,9 @@ FAKTEN:
 ${facts()}
 
 MUSS-ANFORDERUNGEN: ${(j.an?.muss||[]).map(m=>m.t).join("; ")}
+WÜNSCHENSWERT: ${(j.an?.kann||[]).map(m=>m.t).join("; ")||"–"}
+KEYWORDS DER ANZEIGE (nur verwenden, was die Fakten belegen): ${(j.an?.keywords||[]).map(k=>k.k).join(", ")}
+${(P.mem||[]).filter(m=>String(m.c||"").includes(j.company)).map(m=>`ANTWORT DER PERSON ZU DIESER STELLE: ${m.q}: ${m.a}`).join("\n")}
 STELLE: ${j.title} bei ${j.company} (${j.location||""})
 ANZEIGE:
 ${(j.desc||"").slice(0,8000)}`,{modelTier:"default",cache:false});
@@ -342,22 +388,22 @@ ${(j.desc||"").slice(0,8000)}`,{modelTier:"default",cache:false});
   j=J[j.id]||j;j.letter={t,s:r,d:today()};await saveJob(j)
  }catch(e){msg["lt_"+j.id]=sampleMsg(e)}if(!quiet)busy="";render()}
 async function checkMail(){
- const list=jobs().filter(applied);if(!list.length){flash("mail","Noch keine Bewerbung mit Status „Beworben“ oder weiter.");return}
- busy="mail";msg.mail="";render();const fresh=[];let err="";
- for(const j of list){
-  const name=String(j.company).replace(/\b(GmbH|AG|SE|UG|KG|GbR|Inc\.?|Ltd\.?|& Co\.?)\b/gi,"").replace(/[\/"]/g," ").trim().split(/\s+/).slice(0,3).join(" ");
+ const list=jobs().filter(j=>applied(j)&&!CLOSED.includes(statusOf(j)));if(!list.length){flash("mail","Noch keine Bewerbung mit Status „Beworben“ oder weiter.");return}
+ busy="mail";msg.mail="";render();const fresh=[];let err="",stopM=false;
+ await pool(list,3,async j=>{if(stopM)return;
+  const names=[...new Set(String(j.company).split(/\s*(?:\/+|\||·)\s*/).map(x=>x.replace(/\b(GmbH|AG|SE|UG|KG|GbR|Inc\.?|Ltd\.?|& Co\.?)\b/gi,"").replace(/["()]/g," ").trim().split(/\s+/).slice(0,3).join(" ")).filter(x=>x.length>1))].slice(0,3),name=names.map(x=>`"${x}"`).join(" OR ");
   const since=(j.log||[]).find(l=>l.s==="Beworben")?.d;const after=since?since.split(".").reverse().join("/"):isoDay(Date.now()-60*864e5);
-  try{const r=await cap.mcp.callTool("Gmail","search_threads",{query:`"${name}" after:${after}`,pageSize:5,view:"THREAD_VIEW_MINIMAL"},{cache:false});
-   const th=(r.payload&&r.payload.threads)||[];const known=new Set((j.mails||[]).map(m=>m.id));
-   th.forEach(t=>{const m=(t.messages||[])[(t.messages||[]).length-1]||{};if(known.has(t.id))return;fresh.push({jid:j.id,company:j.company,id:t.id,sender:m.sender||"",subject:m.subject||"",snippet:m.snippet||"",date:m.date||"",sent:(m.labelIds||[]).includes("SENT"),url:safeUrl(t.viewUrl||m.viewUrl)})})
-  }catch(e){err=mcpMsg(e,"Gmail");if(e?.code!=="server_unavailable"&&e?.code!=="tool_error")break}}
+  try{const r=await cap.mcp.callTool("Gmail","search_threads",{query:`(${name}) after:${after}`,pageSize:5,view:"THREAD_VIEW_SUMMARY"},{cache:false});
+   const pl=r.payload||{},th=pl.threads||pl.result?.threads||(Array.isArray(pl)?pl:[]);const known=new Map((j.mails||[]).map(m=>[m.id,m.mid||m.date||""]));
+   th.forEach(t=>{const ms=t.messages||[],m=ms[ms.length-1]||{},mid=String(m.id||m.messageId||m.date||"")+"#"+(t.messageCount||ms.length);if(known.get(t.id)===mid)return;fresh.push({jid:j.id,company:j.company,id:t.id,mid,sender:m.sender||"",subject:m.subject||"",snippet:m.snippet||"",date:m.date||today(),sent:(m.labelIds||[]).includes("SENT")||(P.cv?.kontakt||[]).map(x=>String(x).toLowerCase()).filter(x=>x.includes("@")).some(e=>String(m.sender||"").toLowerCase().includes(e)),url:safeUrl(t.viewUrl||m.viewUrl)||("https://mail.google.com/mail/u/0/#all/"+encodeURIComponent(t.id))})})
+  }catch(e){err=mcpMsg(e,"Gmail");if(e?.code!=="server_unavailable"&&e?.code!=="tool_error")stopM=true}});
  if(fresh.length&&cap.sample){try{const cls=await cap.sample.json(`Ordne jede E-Mail einer Bewerbung ein. Typen: eingang (Eingangsbestätigung), einladung (Gespräch, Interview, Case), absage, angebot, eigene (von der Person selbst gesendet), sonstiges. Schlag den neuen Bewerbungsstatus vor, nur aus dieser Liste oder leer: ${ALLST.join(", ")}.
 Antworte nur mit einem JSON-Array: [{"id":"","typ":"","kurz":"ein Satz auf Deutsch","status":""}]
 MAILS:
 ${JSON.stringify(fresh.map(f=>({id:f.id,firma:f.company,von:f.sender,betreff:f.subject,auszug:f.snippet.slice(0,300),gesendet_von_person:f.sent})))}`,{modelTier:"quick",cache:false});
   (Array.isArray(cls)?cls:[]).forEach(c=>{const f=fresh.find(x=>x.id===c.id);if(f){f.typ=String(c.typ||"sonstiges");f.kurz=String(c.kurz||"");f.vorschlag=ALLST.includes(c.status)?c.status:""}})}catch(e){err=err||sampleMsg(e)}}
  const by={};fresh.forEach(f=>(by[f.jid]=by[f.jid]||[]).push(f));
- for(const id in by){const j=J[id];await saveJob({...j,mails:[...(j.mails||[]),...by[id].map(({jid,company,...m})=>m)]})}
+ for(const id in by){const j=J[id],ids=new Set(by[id].map(m=>m.id));await saveJob({...j,mails:[...(j.mails||[]).filter(m=>!ids.has(m.id)),...by[id].map(({jid,company,...m})=>m)]})}
  busy="";msg.mail=(fresh.length?`${fresh.length} neue E-Mails zugeordnet.`:"Keine neuen E-Mails gefunden.")+(err?" "+err:"");render()}
 function setStatus(j,s){if(statusOf(j)===s)return;saveJob({...j,status:s,log:[...(j.log||[]),{s,d:today()}]})}
 function cvHtml(j){const c=j.cv,p=P.cv||{},en=c.sprache==="en";
@@ -372,10 +418,18 @@ ${(c.skills||[]).length?`<h2>${T.x}</h2><table>${c.skills.map(s=>`<tr><td><b>${e
 </body></html>`}
 let JSPDF=null;
 async function loadPdf(){if(window.jspdf)return window.jspdf.jsPDF;await new Promise((ok,no)=>{const s=document.createElement("script");s.src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js";s.onload=ok;s.onerror=no;document.head.appendChild(s)});return window.jspdf.jsPDF}
-const pt=s=>String(s??"").replace(/€\s?/g,"EUR ").replace(/[–—]/g,"-").replace(/[“”„]/g,'"').replace(/[‘’‚]/g,"'").replace(/…/g,"...").replace(/[•·]/g,"-").replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g,"");
-function pdfWriter(JP){const d=new JP({unit:"mm",format:"a4"}),L=15,R=195,W=R-L;let y=16;
+const TR={"ł":"l","Ł":"L","ı":"i","İ":"I","đ":"d","Đ":"D","ħ":"h","œ":"oe","Œ":"OE","ŋ":"ng"};
+const tl=s=>s.replace(/[^\x00-\xFF€–—“”„‘’‚…•·]/g,c=>TR[c]||c.normalize("NFD").replace(/[\u0300-\u036f]/g,""));
+let UNI=null;
+async function loadUni(JP){if(UNI!==null)return UNI;try{const b64=async u=>{const r=await fetch(u);if(!r.ok)throw 0;const a=new Uint8Array(await r.arrayBuffer());let s="";for(let i=0;i<a.length;i+=32768)s+=String.fromCharCode.apply(null,a.subarray(i,i+32768));return btoa(s)};
+ const base="https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/",[n,b]=await Promise.all([b64(base+"DejaVuSans.ttf"),b64(base+"DejaVuSans-Bold.ttf")]);UNI={n,b}}catch(e){UNI=false}return UNI}
+const needUni=o=>/[^\x00-\xFF€–—“”„‘’‚…•·]/.test(JSON.stringify(o));
+const pt0=s=>String(s??"").replace(/€\s?/g,"EUR ").replace(/[–—]/g,"-").replace(/[“”„]/g,'"').replace(/[‘’‚]/g,"'").replace(/…/g,"...").replace(/[•·]/g,"-").replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g,"");
+let pt=s=>pt0(tl(String(s??"")));
+function pdfWriter(JP,uni){const d=new JP({unit:"mm",format:"a4"}),L=15,R=195,W=R-L;let y=16,FN="helvetica";
+ if(uni){try{d.addFileToVFS("DejaVuSans.ttf",uni.n);d.addFileToVFS("DejaVuSans-Bold.ttf",uni.b);d.addFont("DejaVuSans.ttf","uni","normal");d.addFont("DejaVuSans-Bold.ttf","uni","bold");d.addFont("DejaVuSans.ttf","uni","italic");FN="uni";pt=s=>String(s??"").replace(/[^\x09\x0A\x0D\x20-\uFFFF]/g,"")}catch(e){FN="helvetica"}}else pt=s=>pt0(tl(String(s??"")));
  const need=h=>{if(y+h>284){d.addPage();y=16}};
- const set=(size,style)=>{d.setFont("helvetica",style||"normal");d.setFontSize(size)};
+ const set=(size,style)=>{d.setFont(FN,style||"normal");d.setFontSize(size)};
  const text=(t,o={})=>{const size=o.size||10.5,x=o.x||L;set(size,o.style);const lh=size*.3528*1.3;d.splitTextToSize(pt(t),o.w||(R-x)).forEach(l=>{need(lh);d.text(l,x,y);y+=lh})};
  const pair=(a,b,style)=>{set(10.5,style);need(5);d.text(pt(a),L,y);if(b)d.text(pt(b),R,y,{align:"right"});y+=4.8};
  const head=t=>{y+=2.5;need(9);set(11,"bold");d.setTextColor(31,73,125);d.text(pt(t).toUpperCase(),L,y);d.setDrawColor(31,73,125);d.setLineWidth(.35);d.line(L,y+1.3,R,y+1.3);d.setTextColor(0,0,0);y+=6};
@@ -384,7 +438,7 @@ function pdfWriter(JP){const d=new JP({unit:"mm",format:"a4"}),L=15,R=195,W=R-L;
  const right=(t,size)=>{set(size||10.5);d.text(pt(t),R,y,{align:"right"})};
  const dot=x=>{need(5);d.setFillColor(0,0,0);d.circle(x,y-1.3,.65,"F")};
  return{d,text,pair,head,bullets,rich,right,dot,gap:h=>{y+=h},bytes:()=>new Uint8Array(d.output("arraybuffer"))}}
-async function cvPdf(j){const w=pdfWriter(await loadPdf()),c=j.cv,p=P.cv||{},en=c.sprache==="en";
+async function cvPdf(j){const JP=await loadPdf(),w=pdfWriter(JP,needUni([j.cv,P.cv?.name,P.cv?.kontakt])?await loadUni(JP):null),c=j.cv,p=P.cv||{},en=c.sprache==="en";
  const T=en?{p:"Professional Summary",e:"Professional Experience",a:"Education",x:"Additional Information"}:{p:"Profil",e:"Berufserfahrung",a:"Ausbildung",x:"Weitere Informationen"};
  w.text(p.name||"",{size:16,style:"bold"});w.text((p.kontakt||[]).filter(Boolean).join("  |  "),{size:9.5});
  w.head(T.p);w.text(c.profil);
@@ -392,7 +446,7 @@ async function cvPdf(j){const w=pdfWriter(await loadPdf()),c=j.cv,p=P.cv||{},en=
  w.head(T.a);(c.ausbildung||[]).forEach(s=>{w.pair(s.org,s.ort,"bold");w.pair([s.abschluss,s.note].filter(Boolean).join(" | "),s.zeit,"italic");w.gap(1)});
  if((c.skills||[]).length){w.head(T.x);c.skills.forEach(s=>w.text(`${s.label||""} ${s.value||""}`))}
  return w.bytes()}
-async function letterPdf(j){const w=pdfWriter(await loadPdf()),p=P.cv||{},L=j.letter||{},r=L.s,en=(r?.sprache||j.cv?.sprache)==="en";
+async function letterPdf(j){const JP=await loadPdf(),w=pdfWriter(JP,needUni([j.letter,j.company,j.title,j.location,P.cv?.name,P.cv?.kontakt])?await loadUni(JP):null),p=P.cv||{},L=j.letter||{},r=L.s,en=(r?.sprache||j.cv?.sprache)==="en";
  const k=(p.kontakt||[]).filter(Boolean),home=k.find(x=>!/@|https?:|linkedin|^\+?[\d\s()\/-]{6,}$/i.test(x))||"";
  w.text(String(p.name||"").toUpperCase(),{size:15,style:"bold"});w.text(k.filter(x=>x!==home).join("  |  "),{size:9.5});if(home)w.text(home,{size:9.5});w.gap(6);
  w.text(j.company||"",{style:"bold"});if(j.location)w.text(j.location);w.gap(5);
@@ -404,7 +458,7 @@ async function letterPdf(j){const w=pdfWriter(await loadPdf()),p=P.cv||{},L=j.le
 const fsafe=s=>String(s||"").replace(/[\/\\:*?"<>|]+/g," ").replace(/\s+/g," ").trim().slice(0,60);
 async function applyOpen(j){const sh=cap.desk?.shell,k="ap_"+j.id;msg[k]="";
  try{if(!j.letter){msg[k]="Anschreiben wird noch geschrieben, der Ordner geht gleich auf …";render();await makeLetter(j);j=J[j.id]}
-  if(!j.folder||!j.letterInFolder){const ok=await openFolder(j,true);if(!ok)throw new Error(msg.prep||"Ordner ließ sich nicht anlegen");j=J[j.id]}
+  {const ok=await openFolder(j,true);if(!ok)throw new Error(msg.prep||"Ordner ließ sich nicht anlegen");j=J[j.id]}
   const dir=j.folder,nm=fsafe(P.cv?.name||"").replace(/ /g,"_")||"Bewerbung";
   try{await sh.showItemInFolder(`${dir}/Lebenslauf_${nm}.pdf`)}catch(e1){await sh.openPath(dir)}msg[k]=""
  }catch(e){msg[k]="Der Ordner ging nicht auf: "+String(e?.message||e).slice(0,90)}render()}
@@ -413,7 +467,7 @@ async function openFolder(j,noOpen){const fs=cap.desk?.fs,sh=cap.desk?.shell;if(
  try{await fs.mkdir(dir,{recursive:true});
   await fs.writeFile(`${dir}/Lebenslauf_${nm}.pdf`,await cvPdf(j));
   if(j.letter)await fs.writeFile(`${dir}/Anschreiben_${nm}.pdf`,await letterPdf(j));
-  const info=[`${j.title} bei ${j.company}`,`Anzeige: ${safeUrl(j.url)}`,j.an?.extra?`\nDie Firma will zusätzlich:\n${j.an.extra}`:"",(P.mem||[]).length?`\nDeine Antworten:\n${P.mem.map(m=>`- ${m.q}\n  ${m.a}`).join("\n")}`:""].filter(Boolean).join("\n");
+  const info=[`${j.title} bei ${j.company}`,`Anzeige: ${safeUrl(j.url)}`,j.an?.extra?`\nDie Firma will zusätzlich:\n${j.an.extra}`:"",(P.mem||[]).some(m=>String(m.c||"").includes(j.company))?`\nDeine Antworten zu dieser Stelle:\n${P.mem.filter(m=>String(m.c||"").includes(j.company)).map(m=>`- ${m.q}\n  ${m.a}`).join("\n")}`:""].filter(Boolean).join("\n");
   await fs.writeFile(`${dir}/Stelle.txt`,info,"utf8");
   if(!J[j.id]?.folder||(j.letter&&!J[j.id]?.letterInFolder))await saveJob({...J[j.id],folder:dir,letterInFolder:!!j.letter});if(noOpen)return true;
   try{await sh.openPath(dir)}catch(e){await sh.showItemInFolder(`${dir}/Stelle.txt`)}
@@ -426,19 +480,19 @@ let drafts={};try{drafts=JSON.parse(localStorage.getItem("jc_drafts")||"{}")}cat
 const saveDrafts=()=>{try{localStorage.setItem("jc_drafts",JSON.stringify(drafts))}catch(e){}};
 let micHint=null;
 const MICSVG='<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
-function startDict(id){if(!cap.dict){micHint=id;render();const el=document.getElementById(id);if(el)el.focus();return}dictTarget=id;try{cap.dict.start().catch(e=>{if(e?.code==="not_granted"){cap.dict=null;render()}})}catch(e){}}
+function startDict(id){if(!cap.dict){micHint=id;render();const el=document.getElementById(id);if(el)el.focus();return}dictTarget=id;try{cap.dict.start().catch(e=>{if(e?.code==="not_granted"){cap.dict=null;micHint=id;render()}})}catch(e){}}
 
 // ---------- views ----------
 const IC={start:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',jobs:'<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',pipe:'<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="6" rx="1.5"/>',mem:'<path d="M12 3a6 6 0 0 0-4 10.5V17h8v-3.5A6 6 0 0 0 12 3z"/><path d="M9 21h6"/>',cv:'<path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h7M9 8h3"/>',fragen:'<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/>',mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>'};
 const NAV=[["start","Übersicht"],["jobs","Stellen"],["pipe","Pipeline"],["cv","Lebenslauf"],["fragen","Fragen an dich",1],["mem","Deine Antworten",1],["mail","E-Mails"]];
 let installState=null;
 function side(){
- const n={jobs:jobs().length,mem:(P.mem||[]).length,fragen:qGroups().length};
- document.getElementById("side").innerHTML=`<div class="brand">Job-Cockpit</div>`+NAV.map(([k,l,sub])=>`<button class="nav${sub?" subnav":""}${view===k||(view==="detail"&&k==="jobs")?" on":""}" data-v="${k}"><svg viewBox="0 0 24 24">${IC[k]}</svg>${l}${n[k]!=null?`<span class="n">${n[k]}</span>`:""}</button>`).join("")+`<div class="sfoot">${cap.desk?.fs?"":installState==="available"?`<button class="btn" id="inst">Als App installieren</button>`:installState==="installed"?`<button class="btn" id="inst">App öffnen</button>`:""}<span>Version 16 · ${local?"Vorschau ohne Claude: nichts wird gespeichert außer in diesem Browser":"Deine Daten sieht nur du"}</span></div>`;
+ const n={jobs:jobs().length,mem:(P.mem||[]).length,fragen:qGroups().length+openHints().length};
+ document.getElementById("side").innerHTML=`<div class="brand">Job-Cockpit</div>`+NAV.map(([k,l,sub])=>`<button class="nav${sub?" subnav":""}${view===k||(view==="detail"&&k==="jobs")?" on":""}" data-v="${k}"><svg viewBox="0 0 24 24">${IC[k]}</svg>${l}${n[k]!=null?`<span class="n">${n[k]}</span>`:""}</button>`).join("")+`<div class="sfoot">${cap.desk?.fs?"":installState==="available"?`<button class="btn" id="inst">Als App installieren</button>`:installState==="installed"?`<button class="btn" id="inst">App öffnen</button>`:""}<span>Version 18 · ${local?"Vorschau ohne Claude: nichts wird gespeichert außer in diesem Browser":"Deine Daten sieht nur du"}</span></div>`;
  document.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{view=b.dataset.v;job=null;msg.inbox="";render()});
  const ib=document.getElementById("inst");if(ib)ib.onclick=()=>{const i=cap.desk?.install;if(!i)return;(installState==="installed"&&i.open?i.open():i.request()).then(r=>{if(r==="installed")installState="installed";side()}).catch(()=>{})}}
 function card(j){const s=score(j),b=bucket(s),oq=openQs(j);
- return `<button class="card jc" data-j="${esc(j.id)}"><div class="hd"><div class="t">${esc(j.title)}</div><span class="pill ${stPill(statusOf(j))}">${esc(statusOf(j))}</span></div><div class="c">${esc(j.company)} · ${esc(j.location)}</div><div class="mrow"><span class="bar"><i style="width:${s||0}%;background:${b[2]}"></i></span><span class="pct">${s==null?"–":s+" %"}</span></div><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><span class="pill ${b[1]}">${!realJob(j)?"Keine echte Stelle":b[0]}</span>${stale(j)?`<span class="warn">Neu bewerten</span>`:oq?`<span class="warn">${oq===1?"1 offene Frage":oq+" offene Fragen"}</span>`:j.ea===true?`<span class="pill p-b">Easily apply</span>`:""}</div></button>`}
+ return `<button class="card jc" data-j="${esc(j.id)}"><div class="hd"><div class="t">${esc(j.title)}</div><span class="pill ${stPill(statusOf(j))}">${esc(statusOf(j))}</span></div><div class="c">${esc(j.company)} · ${esc(j.location)}</div><div class="mrow"><span class="bar"><i style="width:${s||0}%;background:${b[2]}"></i></span><span class="pct">${s==null?"–":s+" %"}</span></div><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><span class="pill ${b[1]}">${!realJob(j)?"Keine echte Stelle":b[0]}</span>${oq?`<span class="warn">${oq===1?"1 offene Frage":oq+" offene Fragen"}</span>`:""}${stale(j)?`<span class="warn">Neu bewerten</span>`:""}${!oq&&!stale(j)&&j.ea===true?`<span class="pill p-b">Easily apply</span>`:""}</div></button>`}
 function contactGap(){const c=P.cv;if(!c)return null;const k=(c.kontakt||[]).filter(Boolean),m=[];
  if(!String(c.name||"").trim())m.push("name");if(!k.some(x=>/@/.test(x)))m.push("mail");if(!k.some(x=>/\+?\d[\d\s()\/-]{6,}/.test(x)&&!/@/.test(x)))m.push("tel");
  if(!k.some(x=>!/@|https?:|linkedin|^\+?[\d\s()\/-]{6,}$/i.test(x)&&/[a-zäöü]{2}/i.test(x)))m.push("ort");
@@ -448,21 +502,24 @@ function vGate(){const g=contactGap();if(!g)return "";const c=P.cv||{},k=c.konta
  const F=[["name","Vollständiger Name",c.name||""],["ort","Adresse oder Wohnort",""],["tel","Telefonnummer",""],["mail","E-Mail",""]].filter(f=>g.m.includes(f[0]));
  return `<div class="card" style="border:2px solid var(--orange);margin-bottom:18px"><div class="sec">Das fehlt noch für deine Bewerbungen</div><p style="font-size:14px;margin:0 0 10px">Ohne diese Angaben kann die App keine Unterlagen erstellen und nicht suchen. Sie stehen später oben auf Lebenslauf und Anschreiben.</p><div class="srch">${F.map(f=>`<label>${f[1]}<input type="text" id="ct_${f[0]}" value="${esc(f[2])}"></label>`).join("")}<button class="btn pri" id="ctsave">Speichern</button></div>${msg.ct?`<div class="err">${esc(msg.ct)}</div>`:""}</div>`}
 function banner(){const st=jobs().filter(stale),un=jobs().filter(j=>!j.an&&j.desc);
- if(busy==="many")return `<div class="banner"><span>${esc(msg.many||"Bewerte …")}</span></div>`;
+ if(busy==="many"||busy==="refetch")return `<div class="banner"><span>${esc(msg.many||"Bewerte …")}</span></div>`;
  if(!P.cv)return `<div class="banner"><span>Lies zuerst deinen Lebenslauf ein. Danach findet und bewertet die App passende Stellen.</span><button class="btn pri" data-v2="cv">Lebenslauf einlesen</button></div>`;
  if(un.length)return `<div class="banner"><span>${un.length===1?"1 neue Stelle ist":un.length+" neue Stellen sind"} noch nicht bewertet.</span><button class="btn pri" data-many="new">Jetzt bewerten</button></div>`;
- if(st.length)return `<div class="banner"><span>Deine Antworten haben sich geändert. ${st.length===1?"1 Stelle":st.length+" Stellen"} neu bewerten?</span><button class="btn pri" data-many="stale">Neu bewerten</button></div>`;
+ const nd=jobs().filter(j=>!j.desc&&j.jid&&realJob(j));if(nd.length&&!st.length)return `<div class="banner"><span>Zu ${nd.length===1?"1 Stelle":nd.length+" Stellen"} fehlt der Anzeigentext. Ohne ihn kann die App nicht bewerten.</span><button class="btn pri" data-refetch${busy?" disabled":""}>Anzeigen nachladen</button></div>`;
+ if(st.length)return `<div class="banner"><span>Du hast Fragen beantwortet. ${st.length===1?"1 Stelle":st.length+" Stellen"} mit deinen Antworten neu bewerten?</span><button class="btn pri" data-many="stale">Neu bewerten</button></div>`;
  return ""}
-function vStart(){const all=jobs(),ap=all.filter(applied).length,ans=all.filter(j=>(j.mails||[]).some(m=>m.typ&&m.typ!=="eigene")).length,oq=qGroups().length;
+function vStart(){const all=jobs(),ap=all.filter(applied).length,ans=all.filter(j=>(j.mails||[]).some(m=>m.typ&&!["eigene","eingang"].includes(m.typ))).length,oq=qGroups().length;
  const todos=[...sorted().filter(j=>openQs(j)).slice(0,4).map(j=>["var(--orange)",`${openQs(j)===1?"1 Frage":openQs(j)+" Fragen"} zu ${j.company} beantworten`,`Hebt deinen Match bei „${j.title}“`,j.id]),...all.filter(j=>j.ea==null&&realJob(j)&&!applied(j)).slice(0,3).map(j=>["var(--blue)",`Prüfen, ob ${j.company} „Easily apply“ hat`,"Indeed zeigt das nicht in der Suche an",j.id]),...all.filter(j=>applied(j)&&statusOf(j)==="Beworben").map(j=>["var(--mut)",`Auf Antwort von ${j.company} warten`,"In den E-Mails nachsehen",j.id])];
  return (msg.inbox?`<div class="banner"><span>${esc(msg.inbox)}</span></div>`:"")+vGate()+`<h1>Übersicht</h1><p class="sub">${all.length?`${all.length} Stellen, sortiert nach deinem Match`:"Noch keine Stellen"}</p>${banner()}
+ ${!all.length?`<div class="card" style="margin-bottom:18px"><div class="sec">So startest du</div>${[["Lebenslauf einlesen","PDF hochladen oder Text einfügen. Claude überträgt alles und sagt dir, was fehlt.","cv",!!P.cv],["Stellen suchen","Suchbegriffe und Orte eintragen. Die App sucht auf Indeed und bewertet jede Stelle gegen deinen Lebenslauf.","jobs",false],["Fragen beantworten","Je mehr du erzählst, desto besser werden Match, Lebenslauf und Anschreiben.","fragen",false],["Unterlagen erstellen und bewerben","In der Pipeline erstellt die App pro Stelle Lebenslauf und Anschreiben. „Bewerben“ öffnet Anzeige und Ordner.","pipe",false]].map((x,i)=>`<div class="todo"><span class="dot" style="background:${x[3]?"var(--green)":"var(--blue)"}"></span><div class="x">${i+1}. ${x[0]}${x[3]?" ✓":""}<small>${x[1]}</small></div><button class="lnk" data-v2="${x[2]}">Öffnen</button></div>`).join("")}</div>`:""}
+ ${installState==="available"&&!cap.desk?.fs?`<div class="banner mobonly"><span>Als eigene App installieren, dann legt das Job-Cockpit Ordner mit deinen Unterlagen an.</span><button class="btn pri" id="inst2">Installieren</button></div>`:""}
  <div class="stats"><div class="card stat"><div class="v">${all.length}</div><div class="l">Stellen gefunden</div></div><div class="card stat"><div class="v">${ap}</div><div class="l">Beworben</div></div><div class="card stat"><div class="v">${ap?Math.round(ans/ap*100):0} %</div><div class="l">Antwortquote</div></div><div class="card stat" data-v2="fragen" style="cursor:pointer"><div class="v" style="color:var(--orange)">${oq}</div><div class="l">Offene Fragen an dich</div></div></div>
  <h2>Beste Treffer</h2>${all.length?`<div class="grid">${sorted().filter(realJob).slice(0,6).map(card).join("")}</div>`:`<div class="card empty">Noch keine Stellen. <button class="lnk" data-v2="jobs">Stellen suchen</button></div>`}
  ${todos.length?`<h2>Als Nächstes</h2><div class="card">${todos.map(t=>`<div class="todo"><span class="dot" style="background:${t[0]}"></span><div class="x">${esc(t[1])}<small>${esc(t[2])}</small></div><button class="lnk" data-j="${esc(t[3])}">Öffnen</button></div>`).join("")}</div>`:""}`}
 function vJobs(){const F=[["alle","Alle",j=>realJob(j)],["stark","Starker Match",j=>(score(j)??0)>=70],["fragen","Offene Fragen",j=>openQs(j)>0],["offen","Nicht beworben",j=>!applied(j)&&realJob(j)],["beworben","Beworben",applied],["aus","Ausgeblendet",j=>!realJob(j)]];
  const f=F.find(x=>x[0]===filter)||F[0],list=sorted().filter(f[2]);
  return `<h1>Stellen</h1><p class="sub">Zuerst „Easily apply“, dann nach Match</p>
- <div class="card" style="margin-bottom:18px"><div class="srch"><label>Suchbegriffe, mit Komma getrennt (bis zu 15)<input type="text" id="terms" value="${esc((P.searches||[]).join(", "))}"></label><label>Wo (Länder oder Städte, bis zu 12)<input type="text" id="loc" value="${esc((P.locations||DACH).join(", "))}"></label><button class="btn pri" id="go"${busy?" disabled":""}>${busy==="search"?"Sucht …":"Bei Indeed suchen"}</button></div>${msg.search?`<div class="prog">${esc(msg.search)}</div>`:""}${msg.wait&&busy==="search"?`<div class="prog" style="color:var(--orange)">${esc(msg.wait)}</div>`:""}</div>
+ <div class="card" style="margin-bottom:18px"><div class="srch"><label>Suchbegriffe, mit Komma getrennt (bis zu 15)<input type="text" id="terms" value="${esc((P.searches||[]).join(", "))}"></label><label>Wo (Länder oder Städte, bis zu 12)<input type="text" id="loc" value="${esc((P.locations||DACH).join(", "))}"></label><button class="btn pri" id="go"${busy?" disabled":""}>${busy==="search"?"Sucht …":"Bei Indeed suchen"}</button></div>${(()=>{const v=[...new Set((P.searches||[]).flatMap(t=>(P.exp||{})[normT(t)]||[]))].filter(x=>!(P.searches||[]).some(t=>normT(t)===normT(x)));return v.length?`<div class="prog">Sucht auch nach ähnlichen Begriffen: ${esc(v.slice(0,15).join(", "))}${v.length>15?" …":""}</div>`:""})()}${msg.search?`<div class="prog">${esc(msg.search)}</div>`:""}${msg.wait&&busy==="search"?`<div class="prog" style="color:var(--orange)">${esc(msg.wait)}</div>`:""}</div>
  ${banner()}
  <div class="seg">${F.map(x=>`<button class="${x[0]===f[0]?"on":""}" data-f="${x[0]}">${x[1]}<i>${jobs().filter(x[2]).length}</i></button>`).join("")}</div>
  ${list.length?`<div class="grid">${list.map(card).join("")}</div>`:`<div class="card empty">Keine Stelle in diesem Filter.</div>`}`}
@@ -481,7 +538,7 @@ function vDetail(){const j=J[job];if(!j){view="jobs";return vJobs()}
  ${a?`<div class="card score"><svg class="ring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="${R}" fill="none" stroke="var(--fill)" stroke-width="10"/><circle cx="50" cy="50" r="${R}" fill="none" stroke="${b[2]}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${C*s/100} ${C}" transform="rotate(-90 50 50)"/><text x="50" y="57" text-anchor="middle" font-size="22" font-weight="700" fill="var(--ink)">${s}%</text></svg><div class="parts">${row("Muss",p.m,60)}${row("Wünschenswert",p.k,25)}${row("Keywords",p.w,15)}<div style="display:block;color:var(--mut);font-size:13px">${esc(a.kurz||"")} ${stale(j)?`<button class="lnk" data-an="${esc(j.id)}">Neu bewerten</button>`:""}</div></div></div>
  ${(a.ausschluss||[]).length?`<div class="card"><div class="sec">Harte Hürden prüfen</div>${a.ausschluss.map(x=>`<div class="hint">${esc(x)}</div>`).join("")}</div>`:""}
  <div class="card"><div class="sec">Das musst du mitbringen</div>${reqs(a.muss)}${(a.kann||[]).length?`<div class="sec">Wünschenswert</div>${reqs(a.kann)}`:""}<div class="sec">Keywords, nach denen gesucht wird</div><div class="kw">${(a.keywords||[]).map(k=>`<span class="${k.found?"y":""}">${esc(k.k)}</span>`).join("")}</div></div>
- <div class="card"><div class="sec">Fragen an dich</div>${(a.fragen||[]).map((q,i)=>(j.answered||{})[i]?`<div class="q"><p>${esc(q)}</p><div class="ok">Gespeichert in „Deine Antworten“</div></div>`:`<div class="q"><p>${esc(q)}</p><div class="qhint">Bitte sei ausführlich und erklär genau, was du da gemacht hast. Hast du Zahlen, die das belegen? Wie waren deine Erfahrungen? Was hast du dabei erreicht?</div><textarea id="a${i}" data-dk="${esc(j.id)}|${i}" placeholder="Sprich oder schreib einfach los">${esc(drafts[j.id+"|"+i]||"")}</textarea><div class="qa"><button class="btn pri" data-q="${i}">Speichern</button><button class="btn${dictTarget==="a"+i&&dictState!=="idle"?" rec":""}" data-mic="a${i}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>${dictTarget==="a"+i&&dictState!=="idle"?"Stopp":"Sprechen"}</button></div>${micHint==="a"+i?`<div class="qhint" style="margin-top:8px">Diktieren: drück zweimal die Fn-Taste (🌐) und sprich los. Zum Beenden noch mal Fn.</div>`:""}</div>`).join("")}</div>`
+ ${(a.fragen||[]).length?`<div class="card"><div class="sec">Fragen an dich</div>${a.fragen.map((q,i)=>(j.answered||{})[i]?`<div class="q"><p>${esc(qT(q))}</p><div class="ok">Gespeichert in „Deine Antworten“</div></div>`:`<div class="q"><p>${esc(qT(q))}${qWert(j,q)>=1?` <span class="pill p-o" style="font-size:11px">bis +${Math.round(qWert(j,q))} % Match</span>`:""}</p>${qForm({tid:"a"+i,dk:j.id+"|"+i,hint:qH(q),save:`data-q="${i}"`,label:"Speichern",kw:qArt(q)==="keyword",quick:`data-qq="${i}|`})}</div>`).join("")}</div>`:""}`
  :`<div class="card"><div class="sec">Noch nicht bewertet</div><p style="margin:0 0 12px">Claude liest die Anzeige, zieht die Anforderungen auf Deutsch heraus und gleicht sie mit deinem Lebenslauf ab.</p><button class="btn pri" data-an="${esc(j.id)}"${busy?" disabled":""}>${B("an_"+j.id)?"Bewertet …":"Jetzt bewerten"}</button></div>`}
  ${msg["an_"+j.id]?`<div class="err">${esc(msg["an_"+j.id])}</div>`:""}
  ${a?`<div class="card cvp"><div class="sec">Lebenslauf für diese Stelle</div>${j.cv?`<h4>Profil</h4><div>${mark(j.cv.profil,a.keywords)}</div>${(j.cv.stationen||[]).slice(0,3).map(st=>`<h4>${esc(st.org)} · ${esc(st.rolle)}</h4><ul>${(st.bullets||[]).map(x=>`<li>${mark(x,a.keywords)}</li>`).join("")}</ul>`).join("")}<div class="qa" style="margin-top:14px"><button class="btn pri" data-dlcv>Lebenslauf herunterladen</button><button class="btn" data-cv="${esc(j.id)}"${busy?" disabled":""}>${B("cv_"+j.id)?"Schreibt …":"Neu erstellen"}</button></div><small style="color:var(--mut);display:block;margin-top:8px">Als PDF mit echtem Text, den Bewerbungssysteme lesen können.</small>`:`<p style="margin:0 0 12px">Nur aus deinen bestätigten Angaben, mit den Keywords dieser Anzeige.</p><button class="btn pri" data-cv="${esc(j.id)}"${busy?" disabled":""}>${B("cv_"+j.id)?"Schreibt …":"Lebenslauf erstellen"}</button>`}${msg["cv_"+j.id]?`<div class="err">${esc(msg["cv_"+j.id])}</div>`:""}</div>
@@ -497,16 +554,16 @@ function vDetail(){const j=J[job];if(!j){view="jobs";return vJobs()}
  <div class="sec">Details</div><dl class="kv"><dt>Quelle</dt><dd>${esc(j.source||"Indeed")}</dd><dt>Online seit</dt><dd>${esc(j.posted||"–")}</dd><dt>Art</dt><dd>${esc(j.type||"–")}</dd><dt>Gehalt</dt><dd>${esc(j.pay&&j.pay!=="N/A"&&j.pay!=="None"?j.pay:"nicht angegeben")}</dd></dl>
  <div class="qa" style="margin-top:14px"><button class="lnk" data-del="${esc(j.id)}" style="color:var(--red)">Stelle entfernen</button></div></div>
  ${a?.extra?`<div class="card"><div class="sec">Die Firma will zusätzlich</div><div style="font-size:14px">${esc(a.extra)}</div></div>`:""}
- <div class="card"><div class="sec">E-Mails</div>${(j.mails||[]).length?j.mails.slice().reverse().map(m=>`<div class="mail"><b>${esc(m.subject||"(ohne Betreff)")}</b><small>${esc(m.sender)} ${esc(m.date||"")}</small>${m.kurz?`<div>${esc(m.kurz)}</div>`:""}${m.vorschlag&&m.vorschlag!==cur?`<button class="lnk" data-take="${esc(m.vorschlag)}">Status auf „${esc(m.vorschlag)}“ setzen</button>`:""}${m.url?` <a class="lnk" href="${esc(m.url)}" target="_blank" rel="noopener">In Gmail öffnen</a>`:""}</div>`).join(""):`<div style="color:var(--mut);font-size:14px">${applied(j)?"Noch keine. Unter „E-Mails“ das Postfach prüfen.":"Erscheinen hier, sobald du dich beworben hast."}</div>`}</div>
+ <div class="card"><div class="sec">E-Mails</div>${(j.mails||[]).length?j.mails.slice().reverse().map(m=>`<div class="mail"><b>${esc(m.subject||"(ohne Betreff)")}</b><small>${esc(m.sender)} ${esc(m.date||"")}</small>${m.kurz?`<div>${esc(m.kurz)}</div>`:""}${ahead(m.vorschlag,cur)&&m===j.mails[j.mails.length-1]?`<button class="lnk" data-take="${esc(m.vorschlag)}">Status auf „${esc(m.vorschlag)}“ setzen</button>`:""}${m.url?` <a class="lnk" href="${esc(m.url)}" target="_blank" rel="noopener">In Gmail öffnen</a>`:""}</div>`).join(""):`<div style="color:var(--mut);font-size:14px">${applied(j)?"Noch keine. Unter „E-Mails“ das Postfach prüfen.":"Erscheinen hier, sobald du dich beworben hast."}</div>`}</div>
  <div class="card tl"><div class="sec">Verlauf</div>${(j.log||[]).slice().reverse().map(e=>`<div><span class="dot" style="background:var(--blue);margin-top:6px"></span><div>${esc(e.s)}<small>${esc(e.d)}</small></div></div>`).join("")}</div>
  </div></div>`}
 let pipeMode="tab",pipeSort="match",pipeF="offen";
-async function prepareMany(list){if(contactGap()){view="start";render();return}busy="prep";let n=0,ok=0,noLetter=0,stop="";msg.prep="";msg.prepTxt=`Erstelle Unterlagen für ${list.length} Stellen …`;render();
+async function prepareMany(list,force,want){if(contactGap()){view="start";render();return}busy="prep";let n=0,ok=0,noLetter=0,nf=0,stop="";msg.prep="";msg.prepTxt=`Erstelle Unterlagen für ${list.length} Stellen …`;render();
  await pool(list,2,async j=>{if(stop)return;let x=J[j.id];if(!x)return;
-  if(!x.cv){const good=await makeCv(x,true);if(!good){const e=msg["cv_"+j.id]||"";if(/erlaubt|Limit|Zu viele|nur, wenn/.test(e))stop=e;n++;return}x=J[j.id]}
-  if(!x.letter){await makeLetter(x,true);x=J[j.id];if(!x.letter)noLetter++}
-  if(cap.desk?.fs)await openFolder(x,true);ok++;n++;msg.prepTxt=`Unterlagen ${n} von ${list.length} fertig · zuletzt: ${x.company}`;render()});
- busy="";const fail=list.length-ok;msg.prepTxt=stop?`Gestoppt nach ${ok} Stellen: ${stop}`:`Fertig: ${ok} von ${list.length} Bewerbungen mit Lebenslauf${noLetter?` (${noLetter} noch ohne Anschreiben)`:" und Anschreiben"}${cap.desk?.fs?", jeweils als Ordner unter Dokumente › Job-Cockpit":""}.${fail?` ${fail} hat nicht geklappt, starte es dafür einfach noch mal.`:""}`;render()}
+  if(!x.cv||force){const good=await makeCv(x,true);if(!good){const e=msg["cv_"+j.id]||"";if(/erlaubt|Limit|Zu viele|nur, wenn/.test(e))stop=e;n++;return}x=J[j.id]}
+  if(!x.letter||force){await makeLetter(x,true);x=J[j.id];if(!x.letter)noLetter++}
+  if(cap.desk?.fs&&!(await openFolder(x,true)))nf++;ok++;n++;msg.prepTxt=`Unterlagen ${n} von ${list.length} fertig · zuletzt: ${x.company}`;render()});
+ busy="";const fail=list.length-ok;msg.prepTxt=stop?`Gestoppt nach ${ok} Stellen: ${stop}`:`Fertig: ${ok} von ${list.length} Bewerbungen mit Lebenslauf${noLetter?` (${noLetter} noch ohne Anschreiben)`:" und Anschreiben"}${cap.desk?.fs&&nf<ok?", jeweils als Ordner unter Dokumente › Job-Cockpit":""}.${nf?` ${nf} Ordner ließen sich nicht anlegen${msg.prep?": "+msg.prep.slice(0,80):""}.`:""}${fail?` ${fail} hat nicht geklappt, starte es dafür einfach noch mal.`:""}${want&&list.length<want?` Nur ${list.length} Stellen haben mindestens 45 % Match, deshalb nicht ${want}.`:""}`;render()}
 let qModal=null;
 function vQModal(){const j=J[qModal];if(!j)return "";const G=qGroups(),mine=G.map((g,gi)=>[g,gi]).filter(([g])=>g.it.some(x=>x.j.id===j.id));
  return `<div class="modal" data-qmx="bg"><div class="mbox"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><h2 style="margin:0">Fragen zu ${esc(j.title)}</h2><div style="color:var(--mut);font-size:14px">${esc(j.company)} · Ähnliche Fragen anderer Stellen beantwortest du gleich mit.</div></div><button class="btn" data-qmx="x">Schließen</button></div>
@@ -518,8 +575,8 @@ function vPipe(){
  const list=jobs().filter(realJob).filter(f[2]).sort(S[pipeSort]||S.match);
  const top=jobs().filter(j=>realJob(j)&&!applied(j)&&!j.cv&&j.an&&(score(j)??0)>=45).sort(S.match).slice(0,10);
  const head=`<h1>Pipeline</h1><p class="sub">Alles zu deinen Bewerbungen auf einen Blick. „Bewerben“ öffnet die Anzeige und gleichzeitig den Ordner mit deinen fertigen Unterlagen.</p>
- <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:14px"><div class="seg" style="margin:0"><button class="${pipeMode==="tab"?"on":""}" data-pm="tab">Tabelle</button><button class="${pipeMode==="kan"?"on":""}" data-pm="kan">Board</button></div>${top.length?`<button class="btn pri" id="prepall"${busy?" disabled":""}>${busy==="prep"?"Erstellt …":`Unterlagen für die ${top.length} besten erstellen`}</button>`:""}</div>${msg.prepTxt?`<div class="prog" style="margin:-4px 0 12px">${esc(msg.prepTxt)}</div>`:""}`;
- if(pipeMode==="kan")return head+`<div class="kan">${KAN.map(k=>{const js=jobs().filter(j=>statusOf(j)===k&&realJob(j));return `<div class="col"><h3>${k}<span style="color:var(--mut)">${js.length}</span></h3>${js.map(j=>`<div class="card" data-j="${esc(j.id)}"><div style="font-weight:600;font-size:14px;line-height:1.3">${esc(j.title)}</div><div style="color:var(--mut);font-size:13px">${esc(j.company)}${score(j)!=null?" · "+score(j)+" %":""}</div></div>`).join("")}</div>`}).join("")}</div>`;
+ <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:14px"><div class="seg" style="margin:0"><button class="${pipeMode==="tab"?"on":""}" data-pm="tab">Tabelle</button><button class="${pipeMode==="kan"?"on":""}" data-pm="kan">Board</button></div>${jobs().some(oldDocs)?`<button class="btn" id="refall"${busy?" disabled":""} title="Lebenslauf und Anschreiben mit deinen neuen Antworten neu schreiben">Unterlagen aktualisieren (${jobs().filter(oldDocs).length})</button>`:""}${top.length?`<button class="btn pri" id="prepall"${busy?" disabled":""}>${busy==="prep"?"Erstellt …":`Unterlagen für die ${top.length} besten erstellen`}</button>`:""}</div>${msg.prepTxt?`<div class="prog" style="margin:-4px 0 12px">${esc(msg.prepTxt)}</div>`:""}`;
+ if(pipeMode==="kan")return head+`<div class="kan">${ALLST.filter(k=>KAN.includes(k)||jobs().some(j=>realJob(j)&&statusOf(j)===k)).map(k=>{const js=jobs().filter(j=>statusOf(j)===k&&realJob(j));return `<div class="col"><h3>${k}<span style="color:var(--mut)">${js.length}</span></h3>${js.map(j=>`<div class="card" data-j="${esc(j.id)}"><div style="font-weight:600;font-size:14px;line-height:1.3">${esc(j.title)}</div><div style="color:var(--mut);font-size:13px">${esc(j.company)}${score(j)!=null?" · "+score(j)+" %":""}</div></div>`).join("")}</div>`}).join("")}</div>`;
  const th=(k,l)=>`<th${pipeSort===k?' class="on"':""}${k?` data-ps="${k}"`:""}>${l}</th>`;
  const appliedOn=j=>(j.log||[]).find(l=>l.s==="Beworben")?.d||"";
  return head+`<div class="seg">${F.map(x=>`<button class="${x[0]===f[0]?"on":""}" data-pf="${x[0]}">${x[1]}<i>${jobs().filter(realJob).filter(x[2]).length}</i></button>`).join("")}</div>
@@ -532,39 +589,56 @@ function vPipe(){
  <td>${esc(j.found||"")}</td><td>${esc(appliedOn(j))}</td>
  <td class="act">${j.cv?(u?`<a class="btn pri" href="${esc(u)}" target="_blank" rel="noopener" data-apply="${esc(j.id)}">Bewerben</a>`:""):`<button class="btn" data-prep="${esc(j.id)}"${busy?" disabled":""}>${busy==="cv_"+j.id?"Erstellt …":"Unterlagen erstellen"}</button>`}${j.cv&&!applied(j)?`<button class="lnk" data-sent2="${esc(j.id)}" style="display:block;margin-top:6px;font-size:12px" title="Klick hier erst, wenn du die Bewerbung selbst bei Indeed abgeschickt hast">Als beworben markieren</button>`:""}</td></tr>`}).join("")}
  </tbody></table>${list.length?"":`<div class="empty">Keine Stelle in diesem Filter.</div>`}</div>`}
-function openList(){const L=[];jobs().filter(realJob).forEach(j=>(j.an?.fragen||[]).forEach((q,i)=>{if(!(j.answered||{})[i])L.push({k:j.id+"|"+i,q,j})}));return L}
+function openList(){const L=[];jobs().filter(realJob).forEach(j=>(j.an?.fragen||[]).forEach((q,i)=>{if(!(j.answered||{})[i])L.push({k:j.id+"|"+i,nk:j.id+"|"+normQ(qT(q)),q:qT(q),o:q,z:qKey(q),w:qWert(j,q),j})}));return L}
+const openHints=()=>{const d=new Set(P.hdone||[]);return (P.cv?.hinweise||[]).filter(h=>h&&!d.has(normQ(h)))};
 const normQ=q=>String(q).toLowerCase().replace(/[^a-zäöüß0-9 ]/g,"").replace(/\s+/g," ").trim();
-function qGroups(){const L=openList(),by=new Map(L.map(x=>[x.k,x])),used=new Set(),G=[];
- (P.qg||[]).forEach(g=>{const it=(g.keys||[]).map(k=>by.get(k)).filter(x=>x&&!used.has(x.k));if(it.length){it.forEach(x=>used.add(x.k));G.push({f:g.f,it})}});
- const ex=new Map();L.filter(x=>!used.has(x.k)).forEach(x=>{const n=normQ(x.q);if(!ex.has(n))ex.set(n,{f:x.q,it:[]});ex.get(n).it.push(x)});
- return [...G,...ex.values()].sort((a,b)=>b.it.length-a.it.length)}
+function qGroups(){const L=openList(),by=new Map(L.map(x=>[x.nk,x])),used=new Set(),G=[];
+ const ok=k=>{const m=String(k).match(/^(.*)\|(\d+)$/);if(!m)return k;const q=J[m[1]]?.an?.fragen?.[+m[2]];return q?m[1]+"|"+normQ(qT(q)):k};(P.qg||[]).forEach(g=>{const it=(g.keys||[]).map(k=>by.get(ok(k))).filter(x=>x&&!used.has(x.k));if(it.length){it.forEach(x=>used.add(x.k));G.push({f:g.f,it,src:1})}});
+ const ex=new Map();L.filter(x=>!used.has(x.k)).forEach(x=>{if(!ex.has(x.z))ex.set(x.z,{f:x.q,it:[]});ex.get(x.z).it.push(x)});
+ return [...G,...ex.values()].map(g=>{const f0=g.it[0].o;return {...g,art:qArt(f0),h:qH(f0),zt:qZiel(f0)||g.f,w:g.it.reduce((s,x)=>s+x.w,0),mx:Math.max(...g.it.map(x=>x.w))}}).sort((a,b)=>(b.w-a.w)||(b.it.length-a.it.length))}
 async function groupQs(){const L=openList();if(L.length<2)return;busy="qg";msg.qg="";render();
  try{const r=await cap.sample.json(`Hier sind offene Fragen an eine Person aus mehreren Stellenanzeigen. Fasse Fragen zusammen, die inhaltlich dasselbe wissen wollen (auch wenn sie anders formuliert sind oder eine andere Firma nennen). Formuliere für jede Gruppe eine allgemeine Frage in Du-Form ohne Firmennamen, die alle Fragen der Gruppe abdeckt. Jede Nummer kommt in genau eine Gruppe; Einzelfragen bilden eine eigene Gruppe.
 Antworte nur mit JSON: [{"frage":"","nr":[1,2]}]
 FRAGEN:
 ${L.map((x,i)=>`${i+1}. ${x.q}`).join("\n")}`,{modelTier:"default",cache:false});
-  if(!Array.isArray(r))throw{code:"invalid_json"};P.qg=r.map(g=>({f:String(g.frage||""),keys:(g.nr||[]).map(n=>L[n-1]?.k).filter(Boolean)})).filter(g=>g.f&&g.keys.length);await saveProfile();msg.qg=`${L.length} Fragen zu ${P.qg.length} Themen zusammengefasst.`
+  if(!Array.isArray(r))throw{code:"invalid_json"};P.qg=r.map(g=>({f:String(g.frage||""),keys:(g.nr||[]).map(n=>L[n-1]?.nk).filter(Boolean)})).filter(g=>g.f&&g.keys.length);await saveProfile();msg.qg=`${L.length} Fragen zu ${P.qg.length} Themen zusammengefasst.`
  }catch(e){msg.qg=sampleMsg(e)}busy="";render()}
-async function answerGroup(g,t){const ks=new Set(g.it.map(x=>x.k));P.mem=[...(P.mem||[]),{q:g.f,a:t,c:[...new Set(g.it.map(x=>x.j.company))].join(", "),d:today()}];P.v=(P.v||1)+1;delete drafts["g|"+normQ(g.f)];saveDrafts();await saveProfile();
- const byJob={};g.it.forEach(x=>{const [id,i]=x.k.split("|");(byJob[id]=byJob[id]||[]).push(+i)});for(const id in byJob){const j=J[id];if(j)await saveJob({...j,answered:{...(j.answered||{}),...Object.fromEntries(byJob[id].map(i=>[i,1]))}})}}
+async function answerGroup(g,t,duenn){P.mem=[...(P.mem||[]),{q:g.f,a:t,c:[...new Set(g.it.map(x=>x.j.company))].join(", "),z:g.zt&&g.zt!==g.f?g.zt:"",d:today(),...(duenn?{duenn:1}:{})}];delete drafts["g|"+normQ(g.f)];saveDrafts();await saveProfile();
+ const byJob={};g.it.forEach(x=>{const [id,i]=x.k.split("|");(byJob[id]=byJob[id]||[]).push(+i)});for(const id in byJob){const j=J[id];if(j)await saveJob({...j,stale:1,answered:{...(j.answered||{}),...Object.fromEntries(byJob[id].map(i=>[i,1]))}})}}
+const DICTHINT=/Mac/i.test(navigator.platform||navigator.userAgent)?"Diktieren: drück zweimal die Fn-Taste (🌐) und sprich los. Zum Beenden noch mal Fn.":"Diktieren: drück Windows-Taste + H und sprich los.";
+function qForm(o){const rec=dictTarget===o.tid&&dictState!=="idle",w=thinWarn[o.dk];return `${o.hint?`<div class="qhint">${esc(o.hint)}</div>`:QHINT}<textarea id="${o.tid}" data-dk="${esc(o.dk)}" placeholder="${o.kw?"Hab ich: schreib kurz, wo, wie lange und wofür":"Sprich oder schreib einfach los"}">${esc(drafts[o.dk]||"")}</textarea>${w?`<div class="warn" style="display:block;margin:8px 0 0">Das ist noch sehr kurz. Bei welcher Firma oder in welchem Projekt war das, wie lange, und was kam dabei raus (gern als Zahl, ca. ist okay)? Ergänz es oben oder klick noch mal, wenn du nicht mehr dazu weißt.</div>`:""}<div class="qa"><button class="btn pri" ${o.save}>${w?"So speichern":o.label}</button>${o.kw?`<button class="btn" ${o.quick}bit">Kenne ich ein bisschen</button><button class="btn" ${o.quick}nein">Nein</button>`:""}<button class="btn${rec?" rec":""}" data-mic="${o.tid}">${MICSVG}${rec?"Stopp":"Sprechen"}</button></div>${micHint===o.tid?`<div class="qhint" style="margin-top:8px">${DICTHINT}</div>`:""}`}
 const QHINT=`<div class="qhint">Bitte sei ausführlich und erklär genau, was du da gemacht hast. Hast du Zahlen, die das belegen? Wie waren deine Erfahrungen? Was hast du dabei erreicht?</div>`;
-function qgCard(g,gi,own){const dk="g|"+normQ(g.f),tid="g"+gi,hint=QHINT;return `<div class="qg"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><b>${esc(g.f)}</b>${own&&own.qs.some(q=>normQ(q)!==normQ(g.f))?`<div style="font-size:13px;color:var(--mut);margin-top:2px">Bei ${esc(own.company)} gefragt: ${own.qs.map(esc).join(" · ")}</div>`:""}</div><span class="pill ${g.it.length>2?"p-o":""}" style="flex:none">${g.it.length===1?"1 Stelle":g.it.length+" Stellen"}</span></div><div class="chips">${[...new Set(g.it.map(x=>x.j.company))].slice(0,8).map(c=>`<span>${esc(c)}</span>`).join("")}</div>${hint}<textarea id="${tid}" data-dk="${esc(dk)}" placeholder="Sprich oder schreib einfach los">${esc(drafts[dk]||"")}</textarea><div class="qa"><button class="btn pri" data-qg="${gi}">Speichern${g.it.length>1?` für ${g.it.length} Stellen`:""}</button><button class="btn${dictTarget===tid&&dictState!=="idle"?" rec":""}" data-mic="${tid}">${MICSVG}${dictTarget===tid&&dictState!=="idle"?"Stopp":"Sprechen"}</button></div>${micHint===tid?`<div class="qhint" style="margin-top:8px">Diktieren: drück zweimal die Fn-Taste (🌐) und sprich los. Zum Beenden noch mal Fn.</div>`:""}</div>`}
-function vFragen(){const G=qGroups(),tot=G.reduce((s,g)=>s+g.it.length,0),multi=G.filter(g=>g.it.length>1).length;
- const hint=`<div class="qhint">Bitte sei ausführlich und erklär genau, was du da gemacht hast. Hast du Zahlen, die das belegen? Wie waren deine Erfahrungen? Was hast du dabei erreicht?</div>`;
- return `<h1>Fragen an dich</h1><p class="sub">${tot} offene Fragen aus deinen Stellen, zusammengefasst zu ${G.length} Themen. Du musst nicht alle beantworten. Am meisten bringen die oben, die viele Stellen stellen.</p>
- <div class="banner"><span>${multi} Themen werden in mehreren Stellen gefragt. Ähnliche Fragen kann Claude zu einer zusammenfassen.</span><button class="btn pri" id="qgo"${busy?" disabled":""}>${busy==="qg"?"Fasst zusammen …":"Ähnliche Fragen zusammenfassen"}</button></div>${msg.qg?`<div class="prog" style="margin:-8px 0 14px">${esc(msg.qg)}</div>`:""}
+function qgCard(g,gi,own){const dk="g|"+normQ(g.f),tid="g"+gi;return `<div class="qg"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><b>${esc(g.f)}</b>${own&&own.qs.some(q=>normQ(q)!==normQ(g.f))?`<div style="font-size:13px;color:var(--mut);margin-top:2px">Bei ${esc(own.company)} gefragt: ${own.qs.map(esc).join(" · ")}</div>`:""}</div><span class="pill ${g.it.length>2?"p-o":""}" style="flex:none">${g.it.length===1?"1 Stelle":g.it.length+" Stellen"}</span></div><div class="chips">${[...new Set(g.it.map(x=>x.j.company))].slice(0,8).map(c=>`<span>${esc(c)}</span>`).join("")}${g.mx>=1?`<span style="background:var(--orange);color:#fff">bis +${Math.round(g.mx)} % Match</span>`:""}</div>${qForm({tid,dk,hint:g.h,save:`data-qg="${gi}"`,label:`Speichern${g.it.length>1?` für ${g.it.length} Stellen`:""}`,kw:g.art==="keyword",quick:`data-qk="${gi}|`})}</div>`}
+function vFragen(){const G=qGroups(),tot=G.reduce((s,g)=>s+g.it.length,0),multi=G.filter(g=>!g.src).length>=3?G.filter(g=>!g.src).length:0,H=openHints();
+ return `<h1>Fragen an dich</h1><p class="sub">${tot} offene Fragen aus deinen Stellen, zusammengefasst zu ${G.length} Themen. Du musst nicht alle beantworten. Oben stehen die, die deinen Match am stärksten heben.</p>
+ ${H.length?`<div class="card" style="margin-bottom:18px"><div class="sec">Zu deinem Lebenslauf</div><p style="margin:0 0 6px;font-size:14px;color:var(--mut)">Das ist beim Einlesen aufgefallen. Jede Antwort verbessert alle Lebensläufe.</p>${H.slice(0,12).map((h,hi)=>`<div class="qg"><b>${esc(h)}</b>${qForm({tid:"h"+hi,dk:"h|"+normQ(h),hint:"Schreib kurz, was richtig ist oder was fehlt, mit Firma und Zeitraum.",save:`data-hq="${hi}"`,label:"Speichern"})}<button class="lnk" data-hx="${hi}" style="font-size:12px;margin-top:6px">Passt so, ausblenden</button></div>`).join("")}</div>`:""}
+ ${multi?`<div class="banner"><span>${multi} Themen sind noch nicht zusammengefasst. Ähnlich formulierte Fragen aus verschiedenen Stellen kann Claude zu einem Thema zusammenfassen.</span><button class="btn pri" id="qgo"${busy?" disabled":""}>${busy==="qg"?"Fasst zusammen …":"Ähnliche Fragen zusammenfassen"}</button></div>`:""}${msg.qg?`<div class="prog" style="margin:-8px 0 14px">${esc(msg.qg)}</div>`:""}
  ${G.length?`<div class="card">${G.slice(0,60).map((g,gi)=>qgCard(g,gi)).join("")}</div>`:`<div class="card empty">Keine offenen Fragen. Bewerte Stellen, dann erscheinen hier die Lücken.</div>`}`}
 function vMem(){const c=P.cv||{};return `<h1>Deine Antworten</h1><p class="sub">Was du der App über dich erzählt hast. Jede Antwort zählt für alle Stellen und fließt in jeden Lebenslauf und jedes Anschreiben.</p>
- <div class="two"><div class="card"><div class="sec">Gespeichert (${(P.mem||[]).length})</div>${(P.mem||[]).length?P.mem.map((m,i)=>`<div class="req" style="grid-template-columns:minmax(0,1fr) auto"><div><b>${esc(m.q)}</b><div>${esc(m.a)}</div><small>gefragt bei ${esc(m.c)} · ${esc(m.d)}</small></div><button class="lnk" data-dm="${i}" style="color:var(--red)">Löschen</button></div>`).join(""):`<div class="empty">Noch leer. Beantworte die Fragen unter „Fragen an dich“, dann landen sie hier.</div>`}
+ <div class="two"><div class="card"><div class="sec">Gespeichert (${(P.mem||[]).length})</div>${(P.mem||[]).length?P.mem.map((m,i)=>memEdit===i?`<div class="req" style="grid-template-columns:minmax(0,1fr)"><div><b>${esc(m.q)}</b><textarea id="me${i}" style="margin-top:6px">${esc(m.a)}</textarea><div class="qa"><button class="btn pri" data-mes="${i}">Speichern</button><button class="btn" data-mec>Abbrechen</button></div></div></div>`:`<div class="req" style="grid-template-columns:minmax(0,1fr) auto"><div><b>${esc(m.q)}</b><div>${esc(m.a)}</div><small>gefragt bei ${esc(m.c)} · ${esc(m.d)}</small>${(P.cv?.stationen||[]).length?`<label style="font-size:12px;color:var(--mut);display:flex;gap:6px;align-items:center;margin-top:6px">Gehört zu<select data-ms="${i}" style="width:auto;min-height:28px;font-size:13px"><option value="">allgemein</option>${P.cv.stationen.filter(s=>s.org).map(s=>`<option${m.s===s.org?" selected":""}>${esc(s.org)}</option>`).join("")}</select></label>`:""}</div><div style="display:grid;gap:6px;justify-items:end;align-content:start"><button class="lnk" data-me="${i}">Bearbeiten</button><button class="lnk" data-dm="${i}" style="color:var(--red)">Löschen</button></div></div>`).join(""):`<div class="empty">Noch leer. Beantworte die Fragen unter „Fragen an dich“, dann landen sie hier.</div>`}
  <div class="sec">Selbst etwas ergänzen</div><textarea id="memfree" data-dk="memfree" placeholder="Zum Beispiel ein Projekt, ein Tool oder ein Ergebnis, das noch fehlt">${esc(drafts.memfree||"")}</textarea><div class="qa"><button class="btn pri" id="memadd">Hinzufügen</button><button class="btn${dictTarget==="memfree"&&dictState!=="idle"?" rec":""}" data-mic="memfree"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>${dictTarget==="memfree"&&dictState!=="idle"?"Stopp":"Sprechen"}</button></div>${micHint==="memfree"?`<div class="qhint" style="margin-top:8px">Diktieren: drück zweimal die Fn-Taste (🌐) und sprich los. Zum Beenden noch mal Fn.</div>`:""}</div>
  <div class="card"><div class="sec">Aus deinem Lebenslauf</div>${(c.stationen||[]).length?[...c.stationen.map(s=>[s.org,`${s.rolle||""} · ${s.von||""} bis ${s.bis||""}`]),...(c.ausbildung||[]).map(s=>[s.org,`${s.abschluss||""} · ${s.zeit||""}`])].map(f=>`<div class="req" style="grid-template-columns:minmax(0,1fr)"><div><b>${esc(f[0])}</b><small>${esc(f[1])}</small></div></div>`).join(""):`<div class="empty">Noch kein Lebenslauf eingelesen.</div>`}</div></div>`}
-function vCv(){const c=P.cv;return vGate()+`<h1>Lebenslauf</h1><p class="sub">Dein Haupt-Lebenslauf. Daraus entsteht pro Stelle die angepasste Version.</p>
- <div class="two"><div class="stack">${c?`<div class="card cvp"><div class="sec">${esc(c.name||"")}</div><div style="color:var(--mut);font-size:14px">${esc(c.headline||"")}</div>${(c.stationen||[]).map(s=>`<h4>${esc(s.org)} · ${esc(s.von)} bis ${esc(s.bis)}</h4><div style="font-size:14px;color:var(--mut)">${esc(s.rolle)}</div><ul>${(s.bullets||[]).map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`).join("")}<h4>Ausbildung</h4><ul>${(c.ausbildung||[]).map(s=>`<li>${esc(s.abschluss)}, ${esc(s.org)} (${esc(s.zeit)}) ${esc(s.note||"")}</li>`).join("")}</ul></div>`:""}
- <div class="card"><div class="sec">${c?"Neuen Lebenslauf einlesen":"Lebenslauf einlesen"}</div><p style="margin:0 0 12px;font-size:14px">PDF hochladen (auch LinkedIn-Export) oder den Text einfügen. Claude überträgt alles, erfindet nichts und sagt dir, was fehlt.</p><input type="file" id="pdf" accept="application/pdf"><textarea id="cvtext" style="margin-top:10px;min-height:120px" placeholder="Oder den Text deines Lebenslaufs hier einfügen"></textarea><div class="qa"><button class="btn pri" id="cvgo"${busy?" disabled":""}>${busy==="cv"?"Liest ein …":"Einlesen"}</button></div>${msg.cv?`<div class="${/eingelesen/.test(msg.cv)?"ok":"err"}">${esc(msg.cv)}</div>`:""}</div></div>
+function cvForm(){const c=P.cv||{},F=(l,inner)=>`<label style="font-size:13px;color:var(--mut);display:grid;gap:4px;margin:8px 0">${l}${inner}</label>`,inp=(id,v,l)=>F(l,`<input type="text" id="${id}" value="${esc(v||"")}">`),ta=(id,v,l)=>F(l,`<textarea id="${id}">${esc(v||"")}</textarea>`);
+ return `<div class="card"><div class="sec">Lebenslauf bearbeiten</div>${inp("ce_name",c.name,"Name")}${ta("ce_k",(c.kontakt||[]).join("\n"),"Kontakt, eine Angabe pro Zeile (Wohnort, Telefon, E-Mail, LinkedIn)")}${inp("ce_h",c.headline,"Ein Satz, wer du beruflich bist")}
+ ${(c.stationen||[]).map((x,i)=>`<div class="sec" style="margin-top:22px">Station ${i+1}</div>${inp("ce_so"+i,x.org,"Firma")}${inp("ce_sr"+i,x.rolle,"Rolle")}${inp("ce_sl"+i,x.ort,"Ort")}${inp("ce_sv"+i,x.von,"Von")}${inp("ce_sb"+i,x.bis,"Bis")}${ta("ce_sx"+i,(x.bullets||[]).join("\n"),"Was du dort gemacht und erreicht hast, ein Punkt pro Zeile")}`).join("")}
+ <button class="lnk" id="ce_add" style="margin-top:8px">+ Station hinzufügen</button>
+ ${(c.ausbildung||[]).map((x,i)=>`<div class="sec" style="margin-top:22px">Ausbildung ${i+1}</div>${inp("ce_ao"+i,x.org,"Schule oder Hochschule")}${inp("ce_aa"+i,x.abschluss,"Abschluss")}${inp("ce_az"+i,x.zeit,"Zeitraum")}${inp("ce_an"+i,x.note,"Note")}`).join("")}
+ <button class="lnk" id="ce_adda" style="margin-top:8px">+ Ausbildung hinzufügen</button>
+ ${ta("ce_sk",(c.skills||[]).map(x=>`${String(x.label||"").replace(/:$/,"")}${x.label?": ":""}${x.value||""}`).join("\n"),"Sprachen, Tools und mehr, eine Zeile pro Bereich (z. B. Sprachen: Deutsch, Englisch C1)")}
+ <p style="font-size:13px;color:var(--mut)">Leere Stationen werden beim Speichern entfernt. Danach kannst du Stellen neu bewerten und Unterlagen aktualisieren.</p>
+ <div class="qa"><button class="btn pri" id="ce_save">Speichern</button><button class="btn" id="ce_x">Abbrechen</button></div></div>`}
+function cvCollect(){const c={...P.cv},v=id=>(document.getElementById(id)?.value||"").trim(),lines=id=>v(id).split("\n").map(x=>x.trim()).filter(Boolean);
+ c.name=v("ce_name");c.kontakt=lines("ce_k");c.headline=v("ce_h");
+ c.stationen=(c.stationen||[]).map((x,i)=>({...x,org:v("ce_so"+i),rolle:v("ce_sr"+i),ort:v("ce_sl"+i),von:v("ce_sv"+i),bis:v("ce_sb"+i),bullets:lines("ce_sx"+i)}));
+ c.ausbildung=(c.ausbildung||[]).map((x,i)=>({...x,org:v("ce_ao"+i),abschluss:v("ce_aa"+i),zeit:v("ce_az"+i),note:v("ce_an"+i)}));
+ c.skills=lines("ce_sk").map(l=>{const k=l.indexOf(":");return k>0?{label:l.slice(0,k+1),value:l.slice(k+1).trim()}:{label:"",value:l}});return c}
+function vCv(){const c=P.cv;if(cvEdit&&c)return vGate()+`<h1>Lebenslauf</h1><p class="sub">Korrigier oder ergänz deinen Haupt-Lebenslauf. Daraus entstehen alle Unterlagen.</p>`+cvForm();return vGate()+`<h1>Lebenslauf</h1><p class="sub">Dein Haupt-Lebenslauf. Daraus entsteht pro Stelle die angepasste Version.</p>
+ <div class="two"><div class="stack">${c?`<div class="card cvp"><div class="sec">${esc(c.name||"")}</div><div style="color:var(--mut);font-size:14px">${esc(c.headline||"")}</div><div style="color:var(--mut);font-size:13px;margin-top:4px">${(c.kontakt||[]).filter(Boolean).map(esc).join(" · ")}</div><div class="qa"><button class="btn" id="cved">Bearbeiten</button></div>${(c.stationen||[]).map(s=>`<h4>${esc(s.org)} · ${esc(s.von)} bis ${esc(s.bis)}</h4><div style="font-size:14px;color:var(--mut)">${esc(s.rolle)}</div><ul>${(s.bullets||[]).map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`).join("")}<h4>Ausbildung</h4><ul>${(c.ausbildung||[]).map(s=>`<li>${esc(s.abschluss)}, ${esc(s.org)} (${esc(s.zeit)}) ${esc(s.note||"")}</li>`).join("")}</ul></div>`:""}
+ <div class="card"><div class="sec">${c?"Neuen Lebenslauf einlesen":"Lebenslauf einlesen"}</div><p style="margin:0 0 12px;font-size:14px">PDF hochladen (auch LinkedIn-Export) oder den Text einfügen. Claude überträgt alles, erfindet nichts und sagt dir, was fehlt.</p><input type="file" id="pdf" accept="application/pdf"><textarea id="cvtext" style="margin-top:10px;min-height:120px" placeholder="Oder den Text deines Lebenslaufs hier einfügen"></textarea><div class="qa"><button class="btn pri" id="cvgo"${busy?" disabled":""}>${busy==="cv"?"Liest ein …":"Einlesen"}</button></div>${msg.cv?`<div class="${/eingelesen|gespeichert/.test(msg.cv)?"ok":"err"}">${esc(msg.cv)}</div>`:""}</div></div>
  <div class="card"><div class="sec">Gefunden beim Prüfen</div>${(c?.hinweise||[]).length?c.hinweise.map(h=>`<div class="hint">${esc(h)}</div>`).join(""):`<div style="color:var(--mut);font-size:14px">Erscheint nach dem Einlesen.</div>`}<div class="sec">Vorgeschlagene Suchbegriffe</div><div class="kw">${(c?.suchbegriffe||[]).map(x=>`<span>${esc(x)}</span>`).join("")||`<span>–</span>`}</div></div></div>`}
 function vMail(){const ms=jobs().flatMap(j=>(j.mails||[]).map(m=>({...m,j})));return `<h1>E-Mails</h1><p class="sub">Antworten der Firmen, zugeordnet zu deinen Bewerbungen</p>
  <div class="card" style="margin-bottom:18px;display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap"><div style="font-size:14px">Die App sucht in Gmail nur nach Mails der Firmen, bei denen du dich beworben hast, ab dem Bewerbungsdatum. Den Status übernimmst nur du.</div><button class="btn pri" id="mailgo"${busy?" disabled":""}>${busy==="mail"?"Prüft …":"Postfach prüfen"}</button></div>${msg.mail?`<div class="prog" style="margin-bottom:14px">${esc(msg.mail)}</div>`:""}
- ${ms.length?`<div class="card">${ms.reverse().map(m=>`<div class="mail"><b>${esc(m.j.company)}</b> · ${esc(m.subject||"")}<small>${esc(m.sender)} ${esc(m.date||"")} · ${esc(m.typ||"")}</small>${m.kurz?`<div>${esc(m.kurz)}</div>`:""}<button class="lnk" data-j="${esc(m.j.id)}">Zur Stelle</button></div>`).join("")}</div>`:`<div class="card empty">Noch keine E-Mails zugeordnet.</div>`}`}
+ ${ms.length?`<div class="card">${ms.reverse().map(m=>`<div class="mail"><b>${esc(m.j.company)}</b> · ${esc(m.subject||"")}<small>${esc(m.sender)} ${esc(m.date||"")} · ${esc(TYP[m.typ]||m.typ||"")}</small>${m.kurz?`<div>${esc(m.kurz)}</div>`:""}${ahead(m.vorschlag,statusOf(m.j))&&m.id===(m.j.mails||[]).at(-1)?.id?`<button class="lnk" data-take2="${esc(m.j.id)}" data-tv="${esc(m.vorschlag)}" style="margin-right:12px">Status auf „${esc(m.vorschlag)}“ setzen</button>`:""}<button class="lnk" data-j="${esc(m.j.id)}">Zur Stelle</button></div>`).join("")}</div>`:`<div class="card empty">Noch keine E-Mails zugeordnet.</div>`}`}
 
 function render(){
  side();
@@ -577,15 +651,25 @@ function render(){
  q("[data-j]").forEach(b=>b.onclick=()=>{job=b.dataset.j;view="detail";render();window.scrollTo(0,0)});
  q("[data-v2]").forEach(b=>b.onclick=()=>{view=b.dataset.v2;job=null;render()});
  q("[data-f]").forEach(b=>b.onclick=()=>{filter=b.dataset.f;render()});
- q("[data-many]").forEach(b=>b.onclick=()=>analyzeMany(b.dataset.many==="new"?jobs().filter(j=>!j.an&&j.desc).slice(0,50):jobs().filter(stale).slice(0,50)));
+ q("[data-many]").forEach(b=>b.onclick=()=>analyzeMany(b.dataset.many==="new"?jobs().filter(j=>!j.an&&j.desc).slice(0,150):jobs().filter(stale).slice(0,150)));
  q("[data-an]").forEach(b=>b.onclick=()=>analyze(J[b.dataset.an]));
  q("[data-cv]").forEach(b=>b.onclick=()=>makeCv(J[b.dataset.cv]));
  q("[data-lt]").forEach(b=>b.onclick=()=>makeLetter(J[b.dataset.lt]));
- q("[data-q]").forEach(b=>b.onclick=()=>{const i=+b.dataset.q,t=document.getElementById("a"+i).value.trim();if(t)answer(J[job],i,t)});
+ q("[data-q]").forEach(b=>b.onclick=()=>{const i=+b.dataset.q,t=document.getElementById("a"+i).value.trim(),ok=guard(job+"|"+i,t);if(ok)answer(J[job],i,t,ok.d)});
+ q("[data-qq]").forEach(b=>b.onclick=()=>{const [i,v]=b.dataset.qq.split("|"),j=J[job],z=qZiel(j.an.fragen[+i])||qT(j.an.fragen[+i]);answer(j,+i,v==="nein"?`Keine Erfahrung mit ${z}`:`Grundkenntnisse in ${z}`)});
+ q("[data-qk]").forEach(b=>b.onclick=()=>{const [gi,v]=b.dataset.qk.split("|"),gr=qGroups()[+gi];if(gr)answerGroup(gr,v==="nein"?`Keine Erfahrung mit ${gr.zt}`:`Grundkenntnisse in ${gr.zt}`)});
+ q("[data-hq]").forEach(b=>b.onclick=()=>{const hi=+b.dataset.hq,h=openHints()[hi],dk="h|"+normQ(h||""),t=(document.getElementById("h"+hi)?.value||"").trim(),ok=h&&guard(dk,t);if(!ok)return;delete drafts[dk];saveDrafts();P.mem=[...(P.mem||[]),{q:h,a:t,c:"Lebenslauf",d:today(),...(ok.d?{duenn:1}:{})}];P.hdone=[...(P.hdone||[]),normQ(h)];saveProfile()});
+ q("[data-hx]").forEach(b=>b.onclick=()=>{const h=openHints()[+b.dataset.hx];if(h){P.hdone=[...(P.hdone||[]),normQ(h)];saveProfile()}});
  q("[data-mic]").forEach(b=>b.onclick=()=>{if(dictState!=="idle"&&dictTarget===b.dataset.mic){cap.dict.stop().catch(()=>{})}else startDict(b.dataset.mic)});
  q("[data-take]").forEach(b=>b.onclick=()=>setStatus(J[job],b.dataset.take));
+ q("[data-take2]").forEach(b=>b.onclick=()=>setStatus(J[b.dataset.take2],b.dataset.tv));
+ q("[data-refetch]").forEach(b=>b.onclick=refetch);
  q("[data-del]").forEach(b=>b.onclick=()=>{if(b.dataset.armed){delJob(b.dataset.del);view="jobs";job=null;render()}else{b.dataset.armed=1;b.textContent="Wirklich entfernen?"}});
- q("[data-dm]").forEach(b=>b.onclick=()=>{P.mem=P.mem.filter((m,i)=>i!==+b.dataset.dm);P.v=(P.v||1)+1;saveProfile()});
+ q("[data-dm]").forEach(b=>b.onclick=()=>{if(!b.dataset.armed){b.dataset.armed=1;b.textContent="Wirklich löschen?";return}const m=P.mem[+b.dataset.dm];P.mem=P.mem.filter((x,i)=>i!==+b.dataset.dm);memEdit=null;saveProfile();if(m)untick(m)});
+ q("[data-me]").forEach(b=>b.onclick=()=>{memEdit=+b.dataset.me;render()});
+ q("[data-mec]").forEach(b=>b.onclick=()=>{memEdit=null;render()});
+ q("[data-mes]").forEach(b=>b.onclick=()=>{const i=+b.dataset.mes,t=(g("me"+i)?.value||"").trim();if(!t)return;P.mem=P.mem.map((m,k)=>k===i?{...m,a:t,duenn:undefined}:m);memEdit=null;saveProfile()});
+ q("[data-ms]").forEach(el=>el.onchange=()=>{const i=+el.dataset.ms;P.mem=P.mem.map((m,k)=>k===i?{...m,s:el.value||undefined}:m);saveProfile()});
  q("[data-dlcv]").forEach(b=>b.onclick=async()=>{const j=J[job];try{download(`Lebenslauf_${fsafe(P.cv?.name).replace(/ /g,"_")}_${fsafe(j.company).replace(/ /g,"_")}.pdf`,await cvPdf(j))}catch(e){flash("dl","Das PDF ließ sich nicht erstellen.")}});
  q("[data-fo]").forEach(b=>b.onclick=()=>openFolder(J[job]));
  q("[data-sent]").forEach(b=>b.onclick=()=>setStatus(J[job],"Beworben"));
@@ -593,16 +677,22 @@ function render(){
  const g=id=>document.getElementById(id);
  if(g("stsel"))g("stsel").onchange=e=>setStatus(J[job],e.target.value);
  if(g("easel"))g("easel").onchange=e=>saveJob({...J[job],ea:e.target.value===""?null:e.target.value==="1"});
- if(g("go"))g("go").onclick=()=>{P.searches=g("terms").value.split(",").map(s=>s.trim()).filter(Boolean).slice(0,15);P.locations=g("loc").value.split(",").map(s=>s.trim()).filter(Boolean).slice(0,12);if(!P.locations.length)P.locations=[...DACH];saveProfile();search()};
- if(g("cvgo"))g("cvgo").onclick=async()=>{const f=g("pdf").files[0];let t=g("cvtext").value.trim();if(f){busy="cv";msg.cv="Lese PDF …";render();try{t=await readPdf(f)}catch(e){busy="";flash("cv","Das PDF ließ sich nicht lesen. Füg den Text stattdessen ein.");return}busy=""}importCv(t)};
+ if(g("go"))g("go").onclick=()=>{P.searches=g("terms").value.split(",").map(s=>s.trim()).filter(Boolean).slice(0,15);P.locations=g("loc").value.split(",").map(s=>s.trim()).filter(Boolean).slice(0,12);if(!P.locations.length)P.locations=[...DACH];saveProfile();search().then(()=>{const un=jobs().filter(j=>!j.an&&j.desc).slice(0,150);if(un.length&&P.cv&&!contactGap()&&cap.sample)analyzeMany(un)})};
+ if(g("cvgo"))g("cvgo").onclick=async()=>{const f=g("pdf").files[0],typed=g("cvtext").value.trim();let t=typed;if(f){busy="cv";msg.cv="Lese PDF …";render();let pt="";try{pt=await readPdf(f)}catch(e){}busy="";if(pt.length>=80)t=pt+(typed?"\n\n"+typed:"");else if(!typed){flash("cv","In diesem PDF steht kein lesbarer Text, vermutlich ein Scan. Exportier es neu als PDF oder füg den Text unten ein.");return}}importCv(t)};
  if(g("mailgo"))g("mailgo").onclick=checkMail;
+ if(g("inst2"))g("inst2").onclick=()=>{cap.desk?.install?.request().then(r=>{if(r==="installed")installState="installed";render()}).catch(()=>{})};
+ if(g("cved"))g("cved").onclick=()=>{cvEdit=true;render();window.scrollTo(0,0)};
+ if(g("ce_x"))g("ce_x").onclick=()=>{cvEdit=false;render()};
+ if(g("ce_add"))g("ce_add").onclick=()=>{const c=cvCollect();c.stationen=[...c.stationen,{org:"",ort:"",rolle:"",von:"",bis:"",bullets:[]}];P.cv=c;render()};
+ if(g("ce_adda"))g("ce_adda").onclick=()=>{const c=cvCollect();c.ausbildung=[...c.ausbildung,{org:"",abschluss:"",zeit:"",note:""}];P.cv=c;render()};
+ if(g("ce_save"))g("ce_save").onclick=()=>{const c=cvCollect();c.stationen=c.stationen.filter(x=>x.org||x.rolle);c.ausbildung=c.ausbildung.filter(x=>x.org||x.abschluss);P.cv=c;cvEdit=false;saveProfile();msg.cv="Lebenslauf gespeichert.";render()};
  if(g("qgo"))g("qgo").onclick=groupQs;
  q("[data-pm]").forEach(b=>b.onclick=()=>{pipeMode=b.dataset.pm;render()});
  q("[data-pf]").forEach(b=>b.onclick=()=>{pipeF=b.dataset.pf;render()});
  q("[data-ps]").forEach(b=>b.onclick=()=>{pipeSort=b.dataset.ps;render()});
  q("[data-st]").forEach(el=>el.onchange=()=>setStatus(J[el.dataset.st],el.value));
  q("[data-prep]").forEach(b=>b.onclick=async()=>{const j=J[b.dataset.prep];busy="cv_"+j.id;render();const ok=await makeCv(j,true);if(ok&&!J[j.id].letter){await makeLetter(J[j.id])}busy="";if(ok&&cap.desk?.fs)await openFolder(J[j.id],true);if(!ok)msg.prepTxt=msg["cv_"+j.id];render()});
- q("[data-apply]").forEach(a=>a.onclick=e=>{const j=J[a.dataset.apply];if(cap.desk?.fs)applyOpen(j);else if(cap.dl)cvPdf(j).then(d=>download(`Lebenslauf_${fsafe(P.cv?.name).replace(/ /g,"_")}_${fsafe(j.company).replace(/ /g,"_")}.pdf`,d)).catch(()=>{})});
+ q("[data-apply]").forEach(a=>a.onclick=e=>{const j=J[a.dataset.apply];if(cap.desk?.fs)applyOpen(j);else if(cap.dl)cvPdf(j).then(async d=>{const nm=fsafe(P.cv?.name).replace(/ /g,"_"),co=fsafe(j.company).replace(/ /g,"_");await download(`Lebenslauf_${nm}_${co}.pdf`,d);if(j.letter)await download(`Anschreiben_${nm}_${co}.pdf`,await letterPdf(j))}).catch(()=>{})});
  const cs=document.getElementById("ctsave");if(cs)cs.onclick=()=>{const v=id=>(document.getElementById("ct_"+id)?.value||"").trim(),g=contactGap(),need=g.m.filter(x=>!v(x));if(need.length){msg.ct="Bitte alle Felder ausfüllen.";render();return}
   if(v("mail")&&!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(v("mail"))){msg.ct="Die E-Mail-Adresse sieht nicht richtig aus.";render();return}
   const c={...P.cv};if(v("name"))c.name=v("name");c.kontakt=[v("ort"),v("tel"),v("mail"),...(c.kontakt||[])].filter(Boolean);P.cv=c;msg.ct="";const oc=ccOf(locName(v("ort")).split(",").pop());if(v("ort")&&oc)P.country=oc;saveProfile();render()};
@@ -610,25 +700,31 @@ function render(){
  q("[data-qmx]").forEach(b=>b.onclick=e=>{if(e.target===b){qModal=null;render()}});
  q("[data-redo]").forEach(b=>b.onclick=async()=>{const id=b.dataset.redo;busy="redo_"+id;render();const ok=await makeCv(J[id],true);if(ok){busy="redo_"+id;await makeLetter(J[id]);if(cap.desk?.fs)await openFolder(J[id],true)}busy="";render()});
  q("[data-sent2]").forEach(b=>b.onclick=()=>setStatus(J[b.dataset.sent2],"Beworben"));
+ if(g("refall"))g("refall").onclick=()=>prepareMany(jobs().filter(oldDocs).sort((a,b)=>(score(b)??-1)-(score(a)??-1)).slice(0,30),true);
  if(g("prepall"))g("prepall").onclick=()=>prepareMany(jobs().filter(j=>realJob(j)&&!applied(j)&&!j.cv&&j.an&&(score(j)??0)>=45).sort((a,b)=>(score(b)??-1)-(score(a)??-1)).slice(0,10));
- q("[data-qg]").forEach(b=>b.onclick=()=>{const gi=+b.dataset.qg,G=qGroups(),gr=G[gi],t=(g("g"+gi)?.value||"").trim();if(gr&&t)answerGroup(gr,t)});
+ q("[data-qg]").forEach(b=>b.onclick=()=>{const gi=+b.dataset.qg,G=qGroups(),gr=G[gi],t=(g("g"+gi)?.value||"").trim();const ok=gr&&guard("g|"+normQ(gr.f),t);if(ok)answerGroup(gr,t,ok.d)});
  if(!busy)setTimeout(()=>tryInbox(),0);
- if(g("memadd"))g("memadd").onclick=()=>{const t=g("memfree").value.trim();if(!t)return;delete drafts.memfree;saveDrafts();P.mem=[...(P.mem||[]),{q:"Selbst ergänzt",a:t,c:"–",d:today()}];P.v=(P.v||1)+1;saveProfile()};
+ if(g("memadd"))g("memadd").onclick=()=>{const t=g("memfree").value.trim();if(!t)return;delete drafts.memfree;saveDrafts();P.mem=[...(P.mem||[]),{q:"Selbst ergänzt",a:t,c:"–",d:today()}];saveProfile()};
 }
 
 // ---------- boot ----------
 let inboxBusy=false,tryInbox=()=>{};
 async function importInbox(d,ref){if(inboxBusy||busy||!d||!d.ts)return;if((P.inboxTs||0)>=d.ts){ref.delete().catch(()=>{});return}inboxBusy=true;
  try{if(d.cv&&Array.isArray(d.cv.stationen)){P.cv=d.cv;if(d.rawCv)P.rawCv=String(d.rawCv).slice(0,40000)}
-  if(Array.isArray(d.mem)){const have=new Set((P.mem||[]).map(m=>m.q+"|"+m.a));P.mem=[...(P.mem||[]),...d.mem.filter(m=>m&&m.q&&m.a&&!have.has(m.q+"|"+m.a)).map(m=>({q:String(m.q),a:String(m.a),c:String(m.c||"Aus dem Claude-Chat"),d:m.d||today()}))]}
+  if(Array.isArray(d.mem)){const have=new Set((P.mem||[]).map(m=>m.q+"|"+m.a));P.mem=[...(P.mem||[]),...d.mem.filter(m=>m&&m.q&&m.a&&!have.has(m.q+"|"+m.a)).map(m=>({q:String(m.q),a:String(m.a),c:String(m.c||"Aus dem Claude-Chat"),...(m.z?{z:String(m.z)}:{}),d:m.d||today()}))];for(const x of tickByMem(d.mem.filter(m=>m&&m.q&&m.a)))await saveJob(x)}
   if(Array.isArray(d.searches)&&d.searches.length)P.searches=d.searches.slice(0,15).map(String);
   if(Array.isArray(d.locations)&&d.locations.length)P.locations=d.locations.slice(0,12).map(String);
-  P.inboxTs=d.ts;if((d.cv&&Array.isArray(d.cv.stationen))||(Array.isArray(d.mem)&&d.mem.length))P.v=(P.v||1)+1;await saveProfile();msg.global="";msg.inbox="Aus deinem Claude-Chat übernommen: "+[d.cv?"Lebenslauf":"",d.mem?.length?`${d.mem.length} Antworten`:"",d.searches?.length?"Suchbegriffe":"",d.cmd==="search"?"Auftrag: passende Stellen suchen und bewerten":"",d.cmd==="prepare"?`Auftrag: Unterlagen für die ${Math.max(1,Math.min(30,+d.n||10))} besten Stellen`:""].filter(Boolean).join(", ")+".";render();ref.delete().catch(()=>{});runCmd(d)
+  P.inboxTs=d.ts;if(d.cv&&Array.isArray(d.cv.stationen)){P.v=(P.v||1)+1;P.hdone=[]}if(d.cmd==="search"||d.cmd==="prepare")P.pendCmd={cmd:d.cmd,n:d.n||10,ts:d.ts};await saveProfile();msg.global="";msg.inbox="Aus deinem Claude-Chat übernommen: "+[d.cv?"Lebenslauf":"",d.mem?.length?`${d.mem.length} Antworten`:"",d.searches?.length?"Suchbegriffe":"",d.cmd==="search"?"Auftrag: passende Stellen suchen und bewerten":"",d.cmd==="prepare"?`Auftrag: Unterlagen für die ${Math.max(1,Math.min(30,+d.n||10))} besten Stellen`:""].filter(Boolean).join(", ")+".";render();ref.delete().catch(()=>{});
+  if(d.rawCv&&!(d.cv&&Array.isArray(d.cv.stationen))&&cap.sample){inboxBusy=false;await importCv(String(d.rawCv))}
+  setTimeout(runPend,0)
  }finally{inboxBusy=false}}
+async function runPend(){const pc=P.pendCmd;if(!pc||cmdRunning||busy||inboxBusy||!P.cv)return;
+ if(contactGap()){const t="Dein Auftrag aus dem Chat wartet. Trag in der Übersicht die fehlenden Angaben ein, dann startet er automatisch.";if(msg.inbox!==t){msg.inbox=t;render()}return}
+ cmdRunning=true;try{await runCmd(pc)}finally{cmdRunning=false;if(P.pendCmd&&P.pendCmd.ts===pc.ts){P.pendCmd=null;await saveProfile()}}}
 const topJobs=n=>jobs().filter(j=>realJob(j)&&!applied(j)&&j.an&&(score(j)??0)>=45).sort((a,b)=>(score(b)??-1)-(score(a)??-1)).slice(0,n);
 async function runCmd(d){const c=String(d.cmd||"");
- if(c==="search"){view="jobs";job=null;render();await search();const un=jobs().filter(j=>!j.an&&j.desc).slice(0,50);if(un.length){view="start";render();await analyzeMany(un)}view="start";render()}
- else if(c==="prepare"){const n=Math.max(1,Math.min(30,+d.n||10));view="pipe";job=null;render();if(topJobs(n).length<n){const un=jobs().filter(j=>!j.an&&j.desc).slice(0,Math.max(10,(n-topJobs(n).length)*3));if(un.length){await analyzeMany(un);view="pipe";render()}}await prepareMany(topJobs(n))}}
+ if(c==="search"){view="jobs";job=null;render();await search();const un=jobs().filter(j=>!j.an&&j.desc).slice(0,150);if(un.length){view="start";render();await analyzeMany(un)}view="start";render()}
+ else if(c==="prepare"){const n=Math.max(1,Math.min(30,+d.n||10));view="pipe";job=null;render();if(topJobs(n).length<n){const un=jobs().filter(j=>!j.an&&j.desc).slice(0,Math.max(10,(n-topJobs(n).length)*3));if(un.length){await analyzeMany(un);view="pipe";render()}}await prepareMany(topJobs(n),false,n)}}
 async function boot(){
  const use=n=>window.claude?.use?window.claude.use(n).catch(()=>null):Promise.resolve(null);
  [cap.db,cap.user,cap.mcp,cap.sample,cap.dict,cap.dl,cap.desk]=await Promise.all(["db","user","mcp","sample","dictation","downloads","desktop"].map(use));
@@ -640,7 +736,7 @@ async function boot(){
  profRef=cap.db.doc(`data/users/${uid}/profile`);jobsCol=profRef.collection("jobs");
  let got=0;const t=setTimeout(()=>{if(got<2){msg.global="Deine Daten laden gerade langsam. Die App funktioniert trotzdem.";render()}},10000);
  profRef.onSnapshot(s=>{got|=1;if(got===3)clearTimeout(t);if(s.exists&&!pendW.profile)P={mem:[],searches:[],location:"Berlin",country:"DE",v:1,...structuredClone(s.data())};render();tryInbox()},e=>{msg.global=dbMsg(e);render()});
- const inbox=cap.db.doc("inbox/import");let pend=null;tryInbox=()=>{if(got===3&&pend&&!busy){const d=pend;pend=null;importInbox(d,inbox)}};
+ const inbox=cap.db.doc("inbox/import");let pend=null;tryInbox=()=>{if(got===3&&pend&&!busy){const d=pend;pend=null;importInbox(d,inbox)}else if(got===3&&!busy&&P.pendCmd&&!cmdRunning)setTimeout(runPend,0)};
  inbox.onSnapshot(s=>{if(s.exists){pend=s.data();tryInbox()}},()=>{});
  jobsCol.onSnapshot(s=>{got|=2;if(got===3)clearTimeout(t);const n={};s.docs.forEach(d=>{if(!pendW[d.id])n[d.id]=structuredClone(d.data())});for(const id in pendW)if(id!=="profile"&&J[id])n[id]=J[id];J=n;render();tryInbox()},e=>{msg.global=dbMsg(e);render()});
 }
