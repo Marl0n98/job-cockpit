@@ -6,20 +6,46 @@ Deine eigene Bewerbungs-App in Claude. Sie sucht passende Stellen auf Indeed, be
 
 *Alle Screenshots zeigen Beispieldaten einer erfundenen Person.*
 
+**So läuft es ab:** Du verbindest einmal Indeed (und wenn du willst Gmail), schickst einen Prompt mit deinem Lebenslauf, und Claude baut dir daraus die komplette App. Alles Weitere sagst du im selben Chat.
+
 ## Was du brauchst
 
-- Claude (ein bezahlter Plan, weil die App Claude für die Bewertungen nutzt)
-- In Claude unter Einstellungen → Connectors: **Indeed** verbunden. **Gmail** optional, damit die App Antworten der Firmen zuordnet.
-- Für Ordner auf deinem Computer: die Claude-Desktop-App. Im Browser geht alles außer den Ordnern, dort lädst du die PDFs herunter.
+| | |
+|---|---|
+| **Claude mit bezahltem Plan** (Pro oder Max) | Die App nutzt Claude für Bewertungen, Lebenslauf und Anschreiben. |
+| **Die Claude-Desktop-App** für Mac oder Windows: https://claude.com/download | Nur dort kann die App Ordner mit deinen Unterlagen auf deinem Computer anlegen. Im Browser auf claude.ai geht alles andere auch, die PDFs lädst du dann einzeln herunter. |
+| **Ein Indeed-Konto** (kostenlos) | Damit sucht die App die Stellen. Du kannst es beim Verbinden anlegen. |
+| **Gmail** (optional) | Damit findet die App Antworten der Firmen und schlägt den neuen Status vor. |
+| **Dein Lebenslauf als PDF** | Hast du keinen, baut Claude ihn mit dir im Chat auf. |
 
-## Einrichten in einer Minute
+Die Chrome-Erweiterung brauchst du **nicht**. Die App öffnet die Anzeige auf Indeed, dort bewirbst du dich selbst.
 
-1. Indeed in Claude verbinden: links auf Connectors, nach **Indeed** suchen, hinzufügen, einloggen.
-2. Neuen Chat öffnen, deinen Lebenslauf als PDF anhängen und **Prompt 1** schicken.
-3. Claude baut dir die App, liest deinen Lebenslauf und fragt nach, was fehlt.
-4. In der App unten links auf **„Als App installieren“** klicken. Dann liegt das Job-Cockpit im Dock.
+## Schritt 1: Indeed verbinden (Pflicht)
 
-### Prompt 1: einrichten und suchen
+1. Melde dich in Claude an (Desktop-App oder claude.ai).
+2. Öffne diesen Link: https://claude.ai/directory/78cb9092-b837-4439-845d-fdccd5723e7f
+3. Klick auf **„Verbinden“** (englisch „Connect“).
+4. Es öffnet sich Indeed. Melde dich an oder leg ein kostenloses Konto an.
+5. Bestätige, dass Claude auf Indeed zugreifen darf.
+6. Zurück in Claude steht bei Indeed jetzt **„Verbunden“**.
+
+Klappt der Link nicht: In Claude links unten auf deinen Namen klicken → **„Einstellungen“** → **„Connectors“** → **„Connectors durchsuchen“** → nach **Indeed** suchen → **„Verbinden“**.
+
+## Schritt 2: Gmail verbinden (optional)
+
+1. Öffne diesen Link: https://claude.ai/directory/2701e52f-b826-4aaf-8b25-11f2a97c98b0
+2. Klick auf **„Verbinden“**.
+3. Wähl dein Google-Konto und klick auf **„Zulassen“**.
+
+Die App liest nur Mails von Firmen, bei denen du dich beworben hast. Sie schreibt und verschickt nichts.
+
+## Schritt 3: Prompt 1 schicken
+
+1. Öffne die Claude-Desktop-App und klick links oben auf **„Neuer Chat“**.
+2. Klick unten im Eingabefeld auf **„+“** → **„Dateien hochladen“** und wähl deinen Lebenslauf als PDF.
+3. Kopier den Prompt unten ins Eingabefeld.
+4. Ersetz `[Region]` durch die Länder oder Städte, in denen du suchst, zum Beispiel „Deutschland, Österreich und der Schweiz“ oder „Hamburg und Berlin“.
+5. Drück Enter.
 
 ```
 Richte mir das Job-Cockpit ein und folge dafür genau dieser Anleitung:
@@ -33,15 +59,62 @@ https://raw.githubusercontent.com/Marl0n98/job-cockpit/main/skills/job-cockpit/a
 Dann lies meinen Lebenslauf im Anhang, frag mich nach allem, was fehlt, und such mir alle Jobs in [Region], die zu meinem Lebenslauf passen.
 ```
 
-Für `[Region]` schreibst du Länder oder Städte, zum Beispiel „Deutschland, Österreich und der Schweiz“ oder „Hamburg und Berlin“.
+Claude holt sich jetzt die Anleitung und die App, liest deinen Lebenslauf und baut dir dein eigenes Job-Cockpit. Das dauert ein bis drei Minuten.
 
-### Prompt 2: Unterlagen erstellen
+- Fehlt im Lebenslauf etwas Wichtiges (Name, Wohnort, Telefon, E-Mail), fragt Claude im Chat danach. Antworte einfach.
+- Hast du schon ein Job-Cockpit, fragt Claude, ob er dort weitermachen soll.
+- Alles andere, was fehlt (Zahlen, Tools, LinkedIn), landet als Frage in der App. Die Suche startet trotzdem.
 
-Wenn die Stellen bewertet sind und du ein paar Fragen beantwortet hast:
+## Schritt 4: App öffnen und erlauben
+
+1. Klick in Claudes Antwort auf die Karte **„Job-Cockpit“**. Die App geht rechts neben dem Chat auf.
+2. Es erscheint das Fenster **„Dieses Artefakt nutzt Konnektoren“**. Klick auf **„Nutzung von Claude erlauben“**.
+3. Danach fragt die App genauso nach **Indeed** und, falls verbunden, nach **Gmail**. Jeweils **erlauben**.
+4. Die App sucht jetzt auf Indeed und bewertet jede Stelle. Das dauert ein paar Minuten. **Lass die App so lange offen.**
+
+Wofür die Rechte sind: Indeed und Gmail lesen (Stellen suchen, Antworten der Firmen finden), Claude fragen (Bewertungen, Lebenslauf, Anschreiben), Speicher (deine Daten in deinem Konto), Ordner auf dem Computer (fertige Unterlagen ablegen), Mikrofon (Antworten diktieren). Alles bleibt in deinem Konto.
+
+## Schritt 5: Als eigene App installieren (Desktop-App)
+
+1. Klick in der App unten links auf **„Als App installieren“**.
+2. Bestätige mit **„Installieren“**.
+3. Das Job-Cockpit liegt jetzt als eigenes Programm im Dock (Mac) oder im Startmenü (Windows) und kann Ordner mit deinen Unterlagen anlegen.
+
+Den Knopf gibt es nur in der Claude-Desktop-App, nicht im Browser.
+
+## Schritt 6: Fragen beantworten
+
+Klick in der App links auf **„Fragen an dich“**. Dort stehen die Lücken aus allen Stellen, gleiche Fragen nur einmal. Antworte per Text oder klick aufs Mikrofon und sprich. Je mehr du beantwortest, desto besser werden Match, Lebenslauf und Anschreiben.
+
+Du kannst auch im Chat antworten. Claude gibt die Antworten an die App weiter.
+
+## Schritt 7: Prompt 2 schicken
+
+Wenn die Stellen bewertet sind, schreib **im selben Chat**:
 
 ```
 Mach mir die Unterlagen für die 20 besten Jobs.
 ```
+
+Statt 20 geht jede Zahl von 1 bis 30. Die App schreibt pro Stelle einen eigenen Lebenslauf und ein Anschreiben und legt sie unter **Dokumente › Job-Cockpit** ab, je Stelle ein Ordner. Die App muss dafür offen sein.
+
+## Schritt 8: Bewerben
+
+1. Klick in der App links auf **„Pipeline“**.
+2. Klick bei einer Stelle auf **„Bewerben“**. Die Anzeige auf Indeed und der Ordner mit deinem Lebenslauf und Anschreiben gehen gleichzeitig auf.
+3. Lad die beiden Dateien bei Indeed hoch und schick die Bewerbung ab.
+4. Nächste Stelle.
+
+## Wenn etwas klemmt
+
+| Problem | Lösung |
+|---|---|
+| Claude sagt, er kann keine App bauen | Prüf, ob du in einem normalen Chat bist (nicht in einem Projekt mit eingeschränkten Werkzeugen) und einen bezahlten Plan hast. Dann den Prompt noch einmal schicken. |
+| Die App sagt „Indeed ist nicht verbunden“ | Schritt 1 wiederholen, dann in der App unter „Stellen“ auf „Suchen“ klicken. |
+| Du hast eine Erlaubnis abgelehnt | Oben rechts in der App auf das Menü klicken → **„Berechtigungen“** → wieder einschalten. |
+| Die Suche startet nicht | Die App muss offen sein. Klick in Claudes Antwort auf die Karte „Job-Cockpit“. |
+| „Als App installieren“ fehlt | Du bist im Browser. Öffne denselben Chat in der Claude-Desktop-App. |
+| Nutzungslimit erreicht | Später weitermachen. Die App merkt sich, welche Stellen schon bewertet sind. |
 
 ## Was die App kann
 
@@ -72,15 +145,15 @@ Mach mir die Unterlagen für die 20 besten Jobs.
 ```
 skills/
   job-cockpit/
-    SKILL.md            Anleitung für Claude: App bauen und aus dem Chat steuern
-    app/index.html      die App
+    SKILL.md               Anleitung für Claude: App bauen und aus dem Chat steuern
+    app/index.html         die App
     app/capabilities.json  Rechte, die die App braucht
   anschreiben-generator/
-    SKILL.md            Regeln für Anschreiben
-docs/screenshots/       Bilder für diese Seite
+    SKILL.md               Regeln für Anschreiben
+docs/screenshots/          Bilder für diese Seite
 ```
 
-Du kannst `skills/job-cockpit` auch als Skill in Claude hochladen (Einstellungen → Skills), dann reichen später kurze Sätze wie „Öffne mein Job-Cockpit“.
+Du kannst `skills/job-cockpit` auch als Skill in Claude hochladen (Einstellungen → Skills). Dann reichen später kurze Sätze wie „Öffne mein Job-Cockpit“.
 
 ## Lizenz
 

@@ -264,10 +264,10 @@ async function pool(items,n,fn){let i=0;await Promise.all(Array.from({length:Mat
 const FATAL=["server_not_connected","needs_reauth","not_in_manifest","approval_required","blocked_by_policy","capability_disabled","selection_required"];
 const normT=t=>String(t).toLowerCase().replace(/\s+/g," ").trim();
 async function expandTerms(base){P.exp=P.exp||{};const miss=base.filter(t=>!Array.isArray(P.exp[normT(t)]));
- if(miss.length&&cap.sample){try{const r=await cap.sample.json(`Du hilfst bei einer Jobsuche auf Indeed. Gib für jeden Suchbegriff die richtige Schreibweise (Tippfehler korrigiert) und bis zu 2 verwandte Suchbegriffe, so wie sie in Stellentiteln stehen: Synonyme, die deutsche oder englische Variante, oder der allgemeinere Kernbegriff (zum Beispiel "Analyst" zu "Investment Analyst"). Keine Begriffe aus anderen Berufsfeldern, jeder Begriff 1 bis 3 Wörter.
+ if(miss.length&&cap.sample){try{const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),20000);const r=await Promise.race([cap.sample.json(`Du hilfst bei einer Jobsuche auf Indeed. Gib für jeden Suchbegriff die richtige Schreibweise (Tippfehler korrigiert) und bis zu 2 verwandte Suchbegriffe, so wie sie in Stellentiteln stehen: Synonyme, die deutsche oder englische Variante, oder der allgemeinere Kernbegriff (zum Beispiel "Analyst" zu "Investment Analyst"). Keine Begriffe aus anderen Berufsfeldern, jeder Begriff 1 bis 3 Wörter.
 Antworte nur mit JSON in dieser Form: {"Suchbegriff wie eingegeben":["richtige Schreibweise","Variante 1","Variante 2"]}
 SUCHBEGRIFFE:
-${miss.map(t=>"- "+t).join("\n")}`,{modelTier:"quick",cache:false});
+${miss.map(t=>"- "+t).join("\n")}`,{modelTier:"quick",cache:false,signal:ac.signal}),new Promise((_,no)=>setTimeout(()=>no(new Error("timeout")),21000))]).finally(()=>clearTimeout(tm));
   const R={};Object.keys(r||{}).forEach(k=>R[normT(k)]=r[k]);miss.forEach(t=>{const v=R[normT(t)];P.exp[normT(t)]=(Array.isArray(v)?v:[]).map(x=>String(x).trim()).filter(x=>x&&x.length<=40).slice(0,3)});saveProfile()}catch(e){}}
  const out=[],seen=new Set(),add=t=>{const k=normT(t);if(k&&!seen.has(k)){seen.add(k);out.push(t)}};
  base.forEach(add);base.forEach(t=>(P.exp[normT(t)]||[]).forEach(add));return out.slice(0,30)}
@@ -488,7 +488,7 @@ const NAV=[["start","Übersicht"],["jobs","Stellen"],["pipe","Pipeline"],["cv","
 let installState=null;
 function side(){
  const n={jobs:jobs().length,mem:(P.mem||[]).length,fragen:qGroups().length+openHints().length};
- document.getElementById("side").innerHTML=`<div class="brand">Job-Cockpit</div>`+NAV.map(([k,l,sub])=>`<button class="nav${sub?" subnav":""}${view===k||(view==="detail"&&k==="jobs")?" on":""}" data-v="${k}"><svg viewBox="0 0 24 24">${IC[k]}</svg>${l}${n[k]!=null?`<span class="n">${n[k]}</span>`:""}</button>`).join("")+`<div class="sfoot">${cap.desk?.fs?"":installState==="available"?`<button class="btn" id="inst">Als App installieren</button>`:installState==="installed"?`<button class="btn" id="inst">App öffnen</button>`:""}<span>Version 18 · ${local?"Vorschau ohne Claude: nichts wird gespeichert außer in diesem Browser":"Deine Daten sieht nur du"}</span></div>`;
+ document.getElementById("side").innerHTML=`<div class="brand">Job-Cockpit</div>`+NAV.map(([k,l,sub])=>`<button class="nav${sub?" subnav":""}${view===k||(view==="detail"&&k==="jobs")?" on":""}" data-v="${k}"><svg viewBox="0 0 24 24">${IC[k]}</svg>${l}${n[k]!=null?`<span class="n">${n[k]}</span>`:""}</button>`).join("")+`<div class="sfoot">${cap.desk?.fs?"":installState==="available"?`<button class="btn" id="inst">Als App installieren</button>`:installState==="installed"?`<button class="btn" id="inst">App öffnen</button>`:""}<span>Version 19 · ${local?"Vorschau ohne Claude: nichts wird gespeichert außer in diesem Browser":"Deine Daten sieht nur du"}</span></div>`;
  document.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{view=b.dataset.v;job=null;msg.inbox="";render()});
  const ib=document.getElementById("inst");if(ib)ib.onclick=()=>{const i=cap.desk?.install;if(!i)return;(installState==="installed"&&i.open?i.open():i.request()).then(r=>{if(r==="installed")installState="installed";side()}).catch(()=>{})}}
 function card(j){const s=score(j),b=bucket(s),oq=openQs(j);

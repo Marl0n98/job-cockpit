@@ -11,7 +11,7 @@ Dieser Skill enthält keine Daten über eine bestimmte Person. Alles Persönlich
 
 ## Voraussetzungen
 
-1. In Claude unter Einstellungen → Connectors: **Indeed** verbinden (Pflicht). **Gmail** verbinden, wenn die App Antworten der Firmen zuordnen soll (optional).
+1. In Claude unter Einstellungen → Connectors: **Indeed** verbinden (Pflicht, direkt: https://claude.ai/directory/78cb9092-b837-4439-845d-fdccd5723e7f). **Gmail** verbinden, wenn die App Antworten der Firmen zuordnen soll (optional).
 2. Für Ordner auf dem Computer: die Claude-Desktop-App (Mac oder Windows). Im Browser geht alles außer den Ordnern; dort lädt man die PDFs herunter.
 
 ## 1. Die eigene App finden oder anlegen
@@ -45,7 +45,7 @@ Felder (alle optional außer `ts`):
 | `cmd` | `"search"` = Stellen suchen und bewerten, `"prepare"` = Unterlagen für die besten Stellen erstellen |
 | `n` | bei `prepare`: wie viele Stellen (1 bis 30) |
 
-Danach die App öffnen (`open` mit ihrer URL). Den Auftrag führt die App aus, sobald sie offen ist. Ist sie schon offen, übernimmt sie ihn sofort. Dass das Dokument `inbox/import` danach verschwunden ist, heißt: Die App hat den Auftrag übernommen.
+Danach die App öffnen (`open` mit ihrer URL). Kannst du sie nicht selbst öffnen (zum Beispiel im normalen Claude-Chat), sag der Person genau: „Klick in meiner Antwort auf die Karte **Job-Cockpit**. Fragt die App nach Erlaubnis (Fenster „Dieses Artefakt nutzt Konnektoren“), klick jeweils auf **Erlauben**.“ Den Auftrag führt die App aus, sobald sie offen ist. Ist sie schon offen, übernimmt sie ihn sofort. Dass das Dokument `inbox/import` danach verschwunden ist, heißt: Die App hat den Auftrag übernommen.
 
 `kontakt` ist eine Liste mit einem Eintrag pro Angabe, ohne Beschriftung: `["Köln, Deutschland","+49 170 1234567","name@example.com","linkedin.com/in/name"]`, nicht `"Wohnort: Köln"`. Sonst erkennt die App die Pflichtangaben nicht.
 
