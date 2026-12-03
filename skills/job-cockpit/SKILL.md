@@ -73,7 +73,7 @@ Bau ihn im Chat mit der Person auf, bevor du suchst:
 
 **„Mach mir die Unterlagen für die [N] besten Jobs“:**
 1. Inbox schreiben mit `ts`, `cmd: "prepare"`, `n: N`.
-2. App öffnen. Sagen: Pro Stelle entsteht ein Ordner unter Dokumente › Job-Cockpit mit Lebenslauf und Anschreiben. In der Pipeline öffnet „Bewerben“ die Anzeige und den passenden Ordner gleichzeitig.
+2. App öffnen. Sagen: Pro Stelle entsteht ein Ordner unter Dokumente › Job-Cockpit mit Lebenslauf und Anschreiben (nur in der installierten App, sonst über „Herunterladen“). In der Pipeline öffnet „Bewerben“ die Anzeige und den passenden Ordner gleichzeitig. Unterlagen gibt es nur für Stellen mit mindestens 45 % Match; haben weniger Stellen so viel, werden es entsprechend weniger. Dann vorschlagen, in weiteren Orten oder mit weiteren Suchbegriffen zu suchen.
 
 **Antworten aus dem Chat übernehmen:** Erzählt die Person etwas Neues über ihre Erfahrung, schick es als `mem` mit.
 
